@@ -218,6 +218,17 @@
     const h = new Date().getHours();
     return h >= 22 || h < 7;
   }
+  // Aquarium lights: fully on from 07:00 to 21:30.
+  // Dawn fades in from 06:30 to 07:00; dusk fades out from 21:30 to 22:00.
+  function lightLevel() {
+    const d = new Date();
+    const minutes = d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
+    if (minutes < 6.5 * 60 || minutes >= 22 * 60) return 0;
+    if (minutes < 7 * 60) return (minutes - 6.5 * 60) / 30;
+    if (minutes < 21.5 * 60) return 1;
+    return (22 * 60 - minutes) / 30;
+  }
+
   function cleanName(value, index) {
     if (typeof value !== 'string') return DEFAULT_NAMES[index];
     const name = value.split('').filter(function (c) { const n = c.charCodeAt(0); return n >= 32 && n !== 127; }).join('').trim().slice(0, 10);
@@ -1084,6 +1095,18 @@
       ctx.globalAlpha = 1;
     });
     ctx.restore();
+
+    // Dim the tank at night while keeping the HTML HUD readable above it.
+    const darkness = 1 - lightLevel();
+    if (darkness > 0) {
+      ctx.fillStyle = 'rgba(0, 3, 15, ' + (darkness * 0.55).toFixed(3) + ')';
+      ctx.fillRect(0, 0, W, H);
+    }
+    const hud = document.querySelector('header');
+    const hudBrightness = (1 - darkness * 0.18).toFixed(2);
+    if (hud.style.opacity !== hudBrightness && !(hudBrightness === '1.00' && hud.style.opacity === '1')) {
+      hud.style.opacity = hudBrightness;
+    }
   }
 
   // ---- Touch, mouse and renaming ------------------------------------------
