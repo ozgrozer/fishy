@@ -89,21 +89,46 @@
     }
     #modal.open { display: flex; }
     form {
-      width: 100%; max-width: 380px; max-height: 100%;
-      background: #000; border: 1px dashed #55d6e8; padding: 14px 16px;
+      width: 100%; max-width: 440px; max-height: 100%;
+      display: flex; flex-direction: column;
+      background: #000; border: 1px dashed #55d6e8; padding: 12px 14px;
+      outline: none;
     }
     h2 { font-size: 16px; font-weight: normal; margin: 0 0 10px; }
-    .fields { display: grid; grid-template-columns: 1fr; gap: 8px; }
-    .field { display: block; font-size: 13px; }
-    .field input {
-      display: block; width: 100%; margin-top: 4px;
+    .fields {
+      display: grid; grid-template-columns: 1fr; gap: 8px;
+      min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+      touch-action: pan-y; overscroll-behavior: contain;
+    }
+    .fish-editor { border: 1px solid #234b50; padding: 7px 8px; min-width: 0; }
+    .editor-top { display: flex; align-items: center; gap: 8px; }
+    .fish-preview { flex: none; font-size: 13px; letter-spacing: -1px; }
+    .fish-editor input {
+      display: block; flex: 1; min-width: 0;
       background: #000; color: inherit; border: 1px solid #397d86;
-      border-radius: 0; padding: 8px; font-size: 16px;
+      border-radius: 0; padding: 6px 8px; font-size: 16px;
       -webkit-user-select: text; user-select: text;
       touch-action: manipulation;
     }
-    #name0 { color: #ffad4d; }
-    #name1 { color: #ff7eb6; }
+    .delete-fish { flex: none; min-height: 36px; padding: 0 4px; color: #ff8b8b; font-size: 12px; cursor: pointer; }
+    .swatches { display: flex; justify-content: space-between; gap: 2px; margin-top: 6px; }
+    .swatch {
+      display: flex; align-items: center; justify-content: center;
+      flex: 1; min-width: 0; height: 36px; cursor: pointer;
+    }
+    .swatch span {
+      display: flex; align-items: center; justify-content: center;
+      width: 24px; height: 24px; border: 2px solid transparent;
+      background-clip: padding-box; color: #000; font-weight: bold; font-size: 13px;
+    }
+    .swatch[aria-pressed="true"] span { outline: 2px solid #fff; outline-offset: 1px; }
+    .list-tools {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-top: 8px; font-size: 12px;
+    }
+    #add-fish { border: 1px dashed #7ee787; color: #7ee787; padding: 7px 12px; min-height: 38px; cursor: pointer; }
+    #fish-count { color: #8faeae; }
+    button:disabled { opacity: 0.35; cursor: default; }
     .help { color: #8faeae; font-size: 12px; line-height: 1.4; margin: 10px 0; }
     .actions { display: flex; justify-content: flex-end; gap: 10px; }
     .actions button { border: 1px dashed #55d6e8; padding: 7px 14px; min-height: 38px; }
@@ -144,7 +169,10 @@
     header.dense .stat .label { width: 7.5ch; }
 
     @media (orientation: landscape) and (max-height: 500px) {
-      .fields { grid-template-columns: 1fr 1fr; }
+      form { max-width: 760px; padding: 8px 12px; }
+      .fields { grid-template-columns: 1fr 1fr; align-items: start; }
+      .help { margin: 6px 0; }
+      h2 { margin-bottom: 6px; }
     }
     @media (min-width: 900px) and (min-height: 600px) {
       header { font-size: 17px; }
@@ -180,15 +208,12 @@
   </main>
 
   <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-    <form id="form" autocomplete="off">
-      <h2 id="modal-title">&gt; settings</h2>
-      <div class="fields">
-        <label class="field" style="color:#ffad4d">Fish 1
-          <input id="name0" type="text" maxlength="10" placeholder="Leo" autocapitalize="words" spellcheck="false">
-        </label>
-        <label class="field" style="color:#ff7eb6">Fish 2
-          <input id="name1" type="text" maxlength="10" placeholder="Mia" autocapitalize="words" spellcheck="false">
-        </label>
+    <form id="form" autocomplete="off" tabindex="-1">
+      <h2 id="modal-title">&gt; your fish</h2>
+      <div class="fields" id="fish-list"></div>
+      <div class="list-tools">
+        <button id="add-fish" type="button">[+ add fish]</button>
+        <span id="fish-count"></span>
       </div>
       <p class="help">HUNGER shows how full each fish is. Food fills it up; it slowly drains over a few hours. Too much food makes a fish a little unhappy.</p>
       <div class="actions">
@@ -1423,33 +1448,194 @@
   document.addEventListener('dblclick', function (e) { e.preventDefault(); }, { passive: false });
 
   let previousFocus = null;
-  const inputs = [document.getElementById('name0'), document.getElementById('name1')];
+  let drafts = [];
+  const fishList = document.getElementById('fish-list');
+
+  function managerInputs() {
+    return Array.prototype.slice.call(fishList.querySelectorAll('input'));
+  }
+
+  function renderManager() {
+    fishList.textContent = '';
+    drafts.forEach(function (draft, index) {
+      const row = document.createElement('div');
+      row.className = 'fish-editor';
+
+      const top = document.createElement('div');
+      top.className = 'editor-top';
+      const preview = document.createElement('span');
+      preview.className = 'fish-preview';
+      preview.textContent = '><(((o>';
+      preview.setAttribute('aria-hidden', 'true');
+      preview.style.color = draft.color;
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 10;
+      input.id = 'name' + index;
+      input.value = draft.name;
+      input.placeholder = defaultName(index);
+      input.setAttribute('aria-label', 'Fish ' + (index + 1) + ' name');
+      input.setAttribute('autocapitalize', 'words');
+      input.setAttribute('spellcheck', 'false');
+      input.style.color = draft.color;
+      input.addEventListener('input', function () { draft.name = input.value; });
+
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'delete-fish';
+      remove.textContent = '[delete]';
+      remove.setAttribute('aria-label', 'Delete ' + (draft.name || 'fish ' + (index + 1)));
+      remove.disabled = drafts.length <= 1;
+      remove.addEventListener('click', function () {
+        if (drafts.length <= 1) return;
+        const at = drafts.indexOf(draft);
+        if (at !== -1) drafts.splice(at, 1);
+        const scroll = fishList.scrollTop;
+        renderManager();
+        fishList.scrollTop = scroll;
+      });
+
+      top.appendChild(preview);
+      top.appendChild(input);
+      top.appendChild(remove);
+      row.appendChild(top);
+
+      const swatches = document.createElement('div');
+      swatches.className = 'swatches';
+      swatches.setAttribute('role', 'group');
+      swatches.setAttribute('aria-label', 'Fish ' + (index + 1) + ' color');
+      CONFIG.colors.fish.forEach(function (color, c) {
+        const swatch = document.createElement('button');
+        swatch.type = 'button';
+        swatch.className = 'swatch';
+        swatch.setAttribute('aria-label', PALETTE_NAMES[c]);
+        swatch.setAttribute('aria-pressed', draft.color === color ? 'true' : 'false');
+        swatch.title = PALETTE_NAMES[c];
+        const chip = document.createElement('span');
+        chip.style.backgroundColor = color;
+        chip.textContent = draft.color === color ? 'x' : '';
+        swatch.appendChild(chip);
+        swatch.addEventListener('click', function () {
+          draft.color = color;
+          preview.style.color = color;
+          input.style.color = color;
+          Array.prototype.forEach.call(swatches.children, function (button) {
+            const selected = button === swatch;
+            button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+            button.firstChild.textContent = selected ? 'x' : '';
+          });
+        });
+        swatches.appendChild(swatch);
+      });
+      row.appendChild(swatches);
+      fishList.appendChild(row);
+    });
+    document.getElementById('add-fish').disabled = drafts.length >= MAX_FISH;
+    document.getElementById('fish-count').textContent = drafts.length + '/' + MAX_FISH + ' fish';
+  }
+
   function openRename(index) {
     previousFocus = document.activeElement;
-    inputs.forEach(function (input, i) { input.value = fish[i].name; });
+    drafts = fish.map(function (f) {
+      return { fish: f, name: f.name, color: f.color };
+    });
+    renderManager();
     modal.classList.add('open');
-    inputs[index].focus();
-    inputs[index].select();
+    // Focus the dialog itself so opening settings doesn't immediately raise the keyboard.
+    document.getElementById('form').focus();
+    fishList.scrollTop = 0;
   }
+
   function closeRename() {
     modal.classList.remove('open');
-    inputs.forEach(function (input) { input.blur(); });
+    managerInputs().forEach(function (input) { input.blur(); });
+    drafts = [];
     if (previousFocus && previousFocus.focus) previousFocus.focus();
     resize();
   }
+
+  document.getElementById('add-fish').addEventListener('click', function () {
+    if (drafts.length >= MAX_FISH) return;
+    const usedNames = drafts.map(function (d) { return d.name; });
+    const usedColors = drafts.map(function (d) { return d.color; });
+    let name = NAME_POOL.filter(function (n) { return usedNames.indexOf(n) === -1; })[0];
+    if (!name) name = 'Fish' + (drafts.length + 1);
+    const color = CONFIG.colors.fish.filter(function (c) { return usedColors.indexOf(c) === -1; })[0]
+      || defaultColor(drafts.length);
+    drafts.push({ fish: null, name: name, color: color });
+    renderManager();
+    fishList.scrollTop = fishList.scrollHeight;
+  });
+
   document.getElementById('settings').addEventListener('click', function () {
     if (startupComplete) openRename(0);
   });
   document.getElementById('cancel').addEventListener('click', closeRename);
+
+  function releaseFood(removed) {
+    foods.forEach(function (pellet) {
+      if (pellet.owner !== removed.id) return;
+      const candidates = fish.filter(function (f) {
+        return f !== removed && !isFull(f) && queued(f).length < 2;
+      }).sort(function (a, b) {
+        return dist(a.x, a.y, pellet.x, pellet.y) - dist(b.x, b.y, pellet.x, pellet.y);
+      });
+      if (candidates.length) {
+        const next = candidates[0];
+        pellet.owner = next.id;
+        pellet.notice = 0.2;
+        pellet.ignored = false;
+        if (isNight()) next.nightAwake = 2;
+        if (next.state !== 'seek') assignQueued(next);
+      } else {
+        pellet.owner = -1;
+        pellet.ignored = true;
+      }
+    });
+  }
+
   document.getElementById('form').addEventListener('submit', function (e) {
     e.preventDefault();
-    fish.forEach(function (f, i) { f.name = cleanName(inputs[i].value, i); });
+    if (!drafts.length || drafts.length > MAX_FISH) return;
+    advanceStats();
+
+    const kept = drafts.filter(function (d) { return d.fish; }).map(function (d) { return d.fish; });
+    const removed = fish.filter(function (f) { return kept.indexOf(f) === -1; });
+
+    // Remove deleted fish first so their food and play partners can be released.
+    fish.splice.apply(fish, [0, fish.length].concat(kept));
+    removed.forEach(function (f) {
+      fish.forEach(function (other) {
+        if (other.partner === f) {
+          other.partner = null;
+          if (other.state === 'play' || other.state === 'social') wander(other, false);
+        }
+      });
+      releaseFood(f);
+    });
+
+    drafts.forEach(function (d, i) {
+      let f = d.fish;
+      if (!f) {
+        f = makeFish(i);
+        f.full = 70;
+        f.happy = 75;
+        fish.push(f);
+        placeFish(f, fish.length - 1);
+      }
+      f.name = cleanName(d.name, i);
+      f.color = validColor(d.color, i);
+    });
+
     changedSinceStart = true;
     renamedSinceStart = true;
     save();
     updateHUD();
     closeRename();
   });
+
+
   modal.addEventListener('click', function (e) {
     e.stopPropagation();
     if (e.target === modal) closeRename();
