@@ -33,6 +33,7 @@
       padding-left: calc(10px + env(safe-area-inset-left));
     }
     header {
+      position: relative;
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       grid-template-rows: auto auto;
@@ -54,6 +55,12 @@
       touch-action: manipulation;
     }
     #rename { color: #55d6e8; min-height: 32px; padding: 0 4px; font-size: 12px; }
+    #settings {
+      position: absolute; top: -6px; right: -8px; z-index: 2;
+      display: flex; align-items: center; justify-content: center;
+      width: 44px; height: 44px; color: #55d6e8;
+    }
+    #settings svg { display: block; width: 22px; height: 22px; }
     .stats { min-width: 0; }
     .name {
       display: block; max-width: 100%; overflow: hidden;
@@ -140,6 +147,12 @@
         <h1>fishy</h1>
         <button id="rename" type="button" aria-label="Rename fish">[rename]</button>
       </div>
+      <button id="settings" type="button" aria-label="Settings" aria-haspopup="dialog" title="Settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M9.7 3h4.6l.5 2.3 1.8 1 2.2-.9 2.3 4-1.8 1.6v2l1.8 1.6-2.3 4-2.2-.9-1.8 1-.5 2.3H9.7l-.5-2.3-1.8-1-2.2.9-2.3-4 1.8-1.6v-2L2.9 9.4l2.3-4 2.2.9 1.8-1z"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+      </button>
       <section class="stats fish0" aria-label="First fish">
         <button class="name" type="button" data-fish="0"></button>
         <div class="stat"><span class="label">HUNGER:</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>
@@ -946,6 +959,7 @@
     resize();
   }
   document.getElementById('rename').addEventListener('click', function () { openRename(0); });
+  document.getElementById('settings').addEventListener('click', function () { openRename(0); });
   panels.forEach(function (p, i) {
     p.name.addEventListener('click', function () { openRename(i); });
   });
