@@ -26,21 +26,23 @@
     #app {
       position: absolute; top: 0; right: 0; bottom: 0; left: 0;
       display: flex; flex-direction: column;
-      padding: 8px 10px 6px;
-      padding-top: calc(8px + env(safe-area-inset-top));
-      padding-right: calc(10px + env(safe-area-inset-right));
-      padding-bottom: calc(6px + env(safe-area-inset-bottom));
-      padding-left: calc(10px + env(safe-area-inset-left));
+      padding: 0;
+      padding-top: env(safe-area-inset-top);
+      padding-right: env(safe-area-inset-right);
+      padding-bottom: env(safe-area-inset-bottom);
+      padding-left: env(safe-area-inset-left);
+      touch-action: none; cursor: crosshair;
     }
     header {
-      position: relative;
+      position: absolute; top: 24px; left: 24px; right: 16px; z-index: 1;
       display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      grid-template-rows: auto;
-      gap: 2px 12px;
-      padding: 4px 40px 6px 2px;
-      font-size: 14px;
-      flex: none;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto auto;
+      gap: 6px 12px;
+      padding: 0 40px 0 0;
+      font-size: 13px;
+      pointer-events: none;
+      text-shadow: 0 0 3px #000, 0 0 2px #000, 0 0 1px #000;
     }
     button, input { font-family: inherit; }
     button {
@@ -49,21 +51,27 @@
       touch-action: manipulation;
     }
     #settings {
-      position: absolute; top: -6px; right: -8px; z-index: 2;
+      position: absolute; top: -8px; right: -4px; z-index: 2;
+      pointer-events: auto;
       display: flex; align-items: center; justify-content: center;
       width: 44px; height: 44px; color: #55d6e8;
     }
     #settings svg { display: block; width: 22px; height: 22px; }
-    .stats { min-width: 0; }
+    .stats {
+      min-width: 0; display: grid;
+      grid-template-columns: minmax(3.5em, auto) minmax(0, 1fr);
+      grid-template-rows: auto auto;
+      column-gap: 0.8em; align-items: center;
+    }
     .name {
-      display: block; max-width: 100%; overflow: hidden;
+      display: block; grid-row: 1 / span 2; max-width: 100%; overflow: hidden;
       text-overflow: ellipsis; white-space: nowrap;
-      text-align: left; min-height: 26px; line-height: 26px;
+      text-align: left; line-height: 1.3;
       font-weight: bold;
     }
     .fish0 .name { color: #ffad4d; }
     .fish1 .name { color: #ff7eb6; }
-    .stat { display: flex; align-items: baseline; white-space: nowrap; line-height: 1.45; }
+    .stat { display: flex; align-items: baseline; white-space: nowrap; line-height: 1.3; }
     .stat .label { display: inline-block; width: 8ch; flex: none; }
     .bar { color: #7ee787; white-space: pre; }
     .bar .empty { color: #3d7044; }
@@ -102,19 +110,12 @@
     #save { color: #7ee787; border-color: #7ee787; }
 
     @media (orientation: landscape) {
-      #app {
-        padding: 5px 10px 3px;
-        padding-top: calc(5px + env(safe-area-inset-top));
-        padding-bottom: calc(3px + env(safe-area-inset-bottom));
-      }
       header {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         grid-template-rows: auto;
-        gap: 18px; padding: 0 40px 4px 2px; font-size: 13px;
+        gap: 18px; padding: 0 40px 0 0; font-size: 13px;
       }
-      #settings { top: -4px; right: -8px; }
-      .name { min-height: 21px; line-height: 21px; }
-      .stat { line-height: 1.3; }
+      #settings { top: -8px; right: -4px; }
     }
     @media (orientation: landscape) and (max-height: 500px) {
       .fields { grid-template-columns: 1fr 1fr; }
@@ -129,26 +130,26 @@
 </head>
 <body>
   <main id="app">
-    <header>
-      <button id="settings" type="button" aria-label="Settings" aria-haspopup="dialog" title="Settings">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-          <path d="M9.7 3h4.6l.5 2.3 1.8 1 2.2-.9 2.3 4-1.8 1.6v2l1.8 1.6-2.3 4-2.2-.9-1.8 1-.5 2.3H9.7l-.5-2.3-1.8-1-2.2.9-2.3-4 1.8-1.6v-2L2.9 9.4l2.3-4 2.2.9 1.8-1z"/>
-          <circle cx="12" cy="12" r="3"/>
-        </svg>
-      </button>
-      <section class="stats fish0" aria-label="First fish">
-        <div class="name"></div>
-        <div class="stat"><span class="label">HUNGER:</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>
-        <div class="stat"><span class="label">HAPPY:</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>
-      </section>
-      <section class="stats fish1" aria-label="Second fish">
-        <div class="name"></div>
-        <div class="stat"><span class="label">HUNGER:</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>
-        <div class="stat"><span class="label">HAPPY:</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>
-      </section>
-    </header>
     <section id="tank">
       <canvas id="canvas" aria-label="Aquarium. Tap to drop food for the fish."></canvas>
+      <header>
+        <button id="settings" type="button" aria-label="Settings" aria-haspopup="dialog" title="Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M9.7 3h4.6l.5 2.3 1.8 1 2.2-.9 2.3 4-1.8 1.6v2l1.8 1.6-2.3 4-2.2-.9-1.8 1-.5 2.3H9.7l-.5-2.3-1.8-1-2.2.9-2.3-4 1.8-1.6v-2L2.9 9.4l2.3-4 2.2.9 1.8-1z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+        </button>
+        <section class="stats fish0" aria-label="First fish">
+          <div class="name"></div>
+          <div class="stat"><span class="label">HUNGER:</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>
+          <div class="stat"><span class="label">HAPPY:</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>
+        </section>
+        <section class="stats fish1" aria-label="Second fish">
+          <div class="name"></div>
+          <div class="stat"><span class="label">HUNGER:</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>
+          <div class="stat"><span class="label">HAPPY:</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>
+        </section>
+      </header>
     </section>
   </main>
 
@@ -365,10 +366,17 @@
       setFont(fishSize);
       fishW = ctx.measureText('><(((o>').width;
     }
+    // Place the HUD just inside the drawn border and keep swimming fish below it.
+    const hud = document.querySelector('header');
+    const inset = Math.round(Math.max(12, S * 0.9) * 1.35);
+    hud.style.top = inset + 'px';
+    hud.style.left = inset + 'px';
+    hud.style.right = Math.max(14, inset - 8) + 'px';
+
     bounds = {
       left: S + fishW / 2,
       right: W - S - fishW / 2,
-      top: S * 3.1,
+      top: Math.max(S * 3.1, inset + hud.offsetHeight + fishSize * 1.35),
       bottom: H - S * 1.25
     };
 
