@@ -100,7 +100,7 @@
     }
     .fish-editor { border: 1px solid #234b50; padding: 7px 8px; min-width: 0; }
     .editor-top { display: flex; align-items: center; gap: 8px; }
-    .fish-preview { flex: none; font-size: 13px; letter-spacing: -1px; }
+    .fish-preview { flex: none; width: 7ch; text-align: center; font-size: 13px; letter-spacing: -1px; }
     .fish-editor input {
       display: block; flex: 1; min-width: 0;
       background: #000; color: inherit; border: 1px solid #397d86;
@@ -835,8 +835,25 @@
 
   // ---- Behavior state machine ---------------------------------------------
   // States: wander, play, social, rest, sleep, seek, back.
+  const SPRITES = ['>o', '><>', '><(o>', '><((o>', '><(((o>'];
+  function spriteFont(f) {
+    const progress = clamp((f.sizeMm - GROWTH.birthMm) / (GROWTH.maxMm - GROWTH.birthMm), 0, 1);
+    // Visual sizes are compressed so newborn fry remain visible on a phone.
+    return Math.max(11, Math.round(fishSize * (0.6 + 0.4 * progress)));
+  }
+  function spriteWidth(f) {
+    setFont(spriteFont(f));
+    return ctx.measureText(SPRITES[stageIndex(f)]).width;
+  }
+  function fishSprite(f) {
+    const sprite = SPRITES[stageIndex(f)];
+    if (f.dir > 0) return sprite;
+    const mirrors = { '<': '>', '>': '<', '(': ')', ')': '(' };
+    return sprite.split('').reverse().map(function (c) { return mirrors[c] || c; }).join('');
+  }
+
   function mouth(f) {
-    return { x: f.x + f.dir * fishW * 0.46, y: drawY(f) };
+    return { x: f.x + f.dir * spriteWidth(f) * 0.46, y: drawY(f) };
   }
   function drawY(f) {
     const amount = f.state === 'sleep' ? 1.5 : S * 0.13;
@@ -1018,8 +1035,10 @@
         if ((f.x <= bounds.left + 1 && dx < 0) || (f.x >= bounds.right - 1 && dx > 0)) {
           f.dir = dx < 0 ? -1 : 1;
         }
-        const nearMouth = dist(m.x, m.y, p.x, p.y) < fishSize * 0.65;
-        const nearBody = Math.abs(dx) < fishW * 0.48 && Math.abs(drawY(f) - p.y) < fishSize * 0.48;
+        const size = spriteFont(f);
+        const width = spriteWidth(f);
+        const nearMouth = dist(m.x, m.y, p.x, p.y) < Math.max(10, size * 0.65);
+        const nearBody = Math.abs(dx) < Math.max(10, width * 0.48) && Math.abs(drawY(f) - p.y) < Math.max(10, size * 0.48);
         const stuckNearEdge = dist(f.x, f.y, clamp(p.x, bounds.left, bounds.right),
           clamp(p.y, bounds.top, bounds.bottom)) < 5 && Math.abs(p.y - f.y) < fishSize;
         if (nearMouth || nearBody || stuckNearEdge) eat(f, p);
@@ -1093,8 +1112,8 @@
 
   function separatePair(a, b, dt) {
     const dy = b.y - a.y;
-    const minY = fishSize * 2.0;
-    if (Math.abs(b.x - a.x) >= fishW * 1.05 || Math.abs(dy) >= minY) return;
+    const minY = (spriteFont(a) + spriteFont(b)) * 0.55 + S * 0.9;
+    if (Math.abs(b.x - a.x) >= (spriteWidth(a) + spriteWidth(b)) * 0.53 || Math.abs(dy) >= minY) return;
 
     const direction = dy >= 0 ? 1 : -1;
     let wa = 0.5, wb = 0.5;
@@ -1393,21 +1412,22 @@
     fish.forEach(function (f) {
       const y = drawY(f);
       const color = f.color;
-      let sprite = f.dir > 0 ? '><(((o>' : '<o)))><';
+      let sprite = fishSprite(f);
+      const size = spriteFont(f);
       if (f.state === 'sleep' && f.asleep) sprite = sprite.replace('o', '-');
 
       ctx.save();
       ctx.translate(f.x, y);
       // A quick horizontal squash makes direction changes feel like turning.
       ctx.scale(0.35 + 0.65 * f.turn, 1);
-      text(sprite, 0, 0, color, fishSize);
+      text(sprite, 0, 0, color, size);
       ctx.restore();
 
       const labelSize = Math.max(10, Math.round(S * 0.65));
       setFont(labelSize);
       const halfLabel = ctx.measureText(f.name).width / 2;
       const labelX = clamp(f.x, S + halfLabel, W - S - halfLabel);
-      const labelY = y - fishSize * 0.48 - labelSize * 0.7;
+      const labelY = y - size * 0.48 - labelSize * 0.7;
       text(f.name, labelX, labelY, color, labelSize);
 
       if (f.state === 'sleep' && f.asleep) {
@@ -1509,7 +1529,7 @@
       top.className = 'editor-top';
       const preview = document.createElement('span');
       preview.className = 'fish-preview';
-      preview.textContent = '><(((o>';
+      preview.textContent = draft.fish ? SPRITES[stageIndex(draft.fish)] : SPRITES[0];
       preview.setAttribute('aria-hidden', 'true');
       preview.style.color = draft.color;
 
