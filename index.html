@@ -69,10 +69,6 @@
     .bar .empty { color: #3d7044; }
     #tank { position: relative; flex: 1; min-height: 0; touch-action: none; }
     canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
-    footer {
-      flex: none; text-align: center; color: #3d9eaa;
-      font-size: 11px; line-height: 18px; padding-top: 3px;
-    }
     #modal {
       position: fixed; top: 0; right: 0; bottom: 0; left: 0;
       background: rgba(0, 0, 0, 0.82);
@@ -124,7 +120,6 @@
       #rename { padding: 0; }
       .name { min-height: 21px; line-height: 21px; }
       .stat { line-height: 1.3; }
-      footer { line-height: 14px; padding-top: 2px; font-size: 10px; }
     }
     @media (orientation: landscape) and (max-height: 500px) {
       .fields { grid-template-columns: 1fr 1fr; }
@@ -132,7 +127,6 @@
     @media (min-width: 900px) and (min-height: 600px) {
       header { font-size: 17px; }
       #rename { font-size: 14px; }
-      footer { font-size: 13px; line-height: 22px; }
     }
     @media (max-width: 340px) {
       header { font-size: 12px; gap: 2px 6px; }
@@ -160,7 +154,6 @@
     <section id="tank">
       <canvas id="canvas" aria-label="Aquarium. Tap to drop food for the fish."></canvas>
     </section>
-    <footer>tap the tank to feed &middot; tap a name to rename</footer>
   </main>
 
   <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
