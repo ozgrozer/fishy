@@ -794,9 +794,10 @@
       }
     } else {
       fish.forEach(function (f) {
-        f.x = clamp(f.x, bounds.left, bounds.right);
+        const half = Math.min(fishW, spriteWidth(f)) / 2;
+        f.x = clamp(f.x, S + half, W - S - half);
         f.y = clamp(f.y, bounds.top, bounds.bottom);
-        f.tx = clamp(f.tx, bounds.left, bounds.right);
+        f.tx = clamp(f.tx, S + half, W - S - half);
         f.ty = clamp(f.ty, bounds.top, bounds.bottom);
       });
       foods.forEach(function (p) {
@@ -817,7 +818,14 @@
       f.x = W * (index % cols === 0 ? 0.28 : 0.72);
       f.y = bounds.top + (bounds.bottom - bounds.top) * ((Math.floor(index / cols) + 0.5) / rows);
     }
-    f.x = clamp(f.x, bounds.left, bounds.right);
+    const half = Math.min(fishW, spriteWidth(f)) / 2;
+    if (isYoung(f)) {
+      const right = index % 2 === 1;
+      const distance = S * (3 + Math.floor(index / 2) * 1.5);
+      f.x = right ? W - distance : distance;
+      f.y = H - S * (5 + Math.floor(index / 2) * 1.8);
+    }
+    f.x = clamp(f.x, S + half, W - S - half);
     f.y = clamp(f.y, bounds.top, bounds.bottom);
     f.nextRest = rand(45, 120);
     if (isNight()) {
@@ -859,10 +867,14 @@
     const amount = f.state === 'sleep' ? 1.5 : S * 0.13;
     return f.y + Math.sin(elapsed * (f.full < 25 ? 1.1 : 2) + f.phase) * amount;
   }
-  function energy(f) { return f.full < 25 ? 0.42 : 1; }
+  function energy(f) {
+    const stageSpeeds = [1.3, 1.2, 1.0, 0.85, 0.75];
+    return (f.full < 25 ? 0.42 : 1) * stageSpeeds[stageIndex(f)];
+  }
 
   function target(f, x, y) {
-    f.tx = clamp(x, bounds.left, bounds.right);
+    const half = Math.min(fishW, spriteWidth(f)) / 2;
+    f.tx = clamp(x, S + half, W - S - half);
     f.ty = clamp(y, bounds.top, bounds.bottom);
   }
   function setState(f, state, duration) {
@@ -870,8 +882,19 @@
     f.timer = duration;
     f.asleep = false;
   }
+  function isYoung(f) { return stageIndex(f) <= 1; }
+
   function wander(f, continueAway) {
-    setState(f, 'wander', rand(4, 7));
+    const stage = stageIndex(f);
+    setState(f, 'wander', stage <= 1 ? rand(1.8, 3.5) : stage >= 3 ? rand(6, 9) : rand(4, 7));
+    // Fry and juveniles mostly dart between sheltered spots near the plants.
+    if (stage <= 1 && !continueAway && Math.random() < 0.85) {
+      const right = (fish.indexOf(f) % 2 === 1) !== (Math.random() < 0.12);
+      const distance = S * rand(2.5, 6.5);
+      target(f, right ? W - distance : distance,
+        Math.max(bounds.top, H - S * rand(2.5, 8.5)));
+      return;
+    }
     if (continueAway) {
       target(f, f.x + f.dir * rand(W * 0.15, W * 0.3), rand(bounds.top, H * 0.75));
     } else {
@@ -941,6 +964,11 @@
       }
       return;
     }
+    // Younger fish dart around plants more often; adults spend more time swimming together.
+    if (isYoung(f) && Math.random() < 0.75) {
+      wander(f, false);
+      return;
+    }
     const r = Math.random();
     const sleepChance = elapsed >= (f.nextRest || 0) ? 0.25 : 0;
 
@@ -974,7 +1002,8 @@
     const k = 1 - Math.exp(-3.2 * dt);
     f.vx += (desiredX - f.vx) * k;
     f.vy += (desiredY - f.vy) * k;
-    f.x = clamp(f.x + f.vx * dt, bounds.left, bounds.right);
+    const half = Math.min(fishW, spriteWidth(f)) / 2;
+    f.x = clamp(f.x + f.vx * dt, S + half, W - S - half);
     f.y = clamp(f.y + f.vy * dt, bounds.top, bounds.bottom);
 
     const threshold = Math.max(8, S * 0.45);
@@ -1026,20 +1055,21 @@
         }
         // Aim the center at the pellet: the mouth reaches it first.
         // If directly above/below, keep the current facing direction.
-        move(f, clamp(p.x, bounds.left, bounds.right),
+        move(f, clamp(p.x, S + spriteWidth(f) / 2, W - S - spriteWidth(f) / 2),
           clamp(p.y, bounds.top, bounds.bottom), seekSpeed * energy(f), dt);
 
         const m = mouth(f);
         const dx = p.x - f.x;
         // Allow a fish at the edge to face outward toward a nearby pellet.
-        if ((f.x <= bounds.left + 1 && dx < 0) || (f.x >= bounds.right - 1 && dx > 0)) {
+        const halfWidth = spriteWidth(f) / 2;
+        if ((f.x <= S + halfWidth + 1 && dx < 0) || (f.x >= W - S - halfWidth - 1 && dx > 0)) {
           f.dir = dx < 0 ? -1 : 1;
         }
         const size = spriteFont(f);
         const width = spriteWidth(f);
         const nearMouth = dist(m.x, m.y, p.x, p.y) < Math.max(10, size * 0.65);
         const nearBody = Math.abs(dx) < Math.max(10, width * 0.48) && Math.abs(drawY(f) - p.y) < Math.max(10, size * 0.48);
-        const stuckNearEdge = dist(f.x, f.y, clamp(p.x, bounds.left, bounds.right),
+        const stuckNearEdge = dist(f.x, f.y, clamp(p.x, S + halfWidth, W - S - halfWidth),
           clamp(p.y, bounds.top, bounds.bottom)) < 5 && Math.abs(p.y - f.y) < fishSize;
         if (nearMouth || nearBody || stuckNearEdge) eat(f, p);
         return;
