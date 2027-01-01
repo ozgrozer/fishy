@@ -576,9 +576,16 @@
       fish[0].x = W * 0.28; fish[0].y = H * 0.40;
       fish[1].x = W * 0.72; fish[1].y = H * 0.62;
       fish.forEach(function (f) {
-        if (isNight()) startSleep(f);
-        else wander(f, false);
-        f.timer = rand(2, 4);
+        f.nextRest = rand(45, 120);
+        if (isNight()) {
+          startSleep(f);
+          f.x = f.tx;
+          f.y = f.ty;
+          f.asleep = true;
+        } else {
+          wander(f, false);
+          f.timer = rand(2, 4);
+        }
       });
       for (let i = 0; i < 7; i++) {
         addBubble(rand(S * 2, W - S * 2), rand(S * 2, H - S * 2));
@@ -601,7 +608,7 @@
   function floorY() { return H - S * 1.3; }
 
   // ---- Behavior state machine ---------------------------------------------
-  // States: wander, play, social, sleep, seek, back.
+  // States: wander, play, social, rest, sleep, seek, back.
   function mouth(f) {
     return { x: f.x + f.dir * fishW * 0.46, y: drawY(f) };
   }
@@ -629,7 +636,8 @@
     }
   }
   function startSleep(f) {
-    setState(f, 'sleep', isNight() ? rand(30, 55) : rand(9, 16));
+    // Fish sleep through the night; food is the usual reason to wake them.
+    setState(f, 'sleep', Infinity);
     // Rest near the bottom without covering the fish with corner seaweed.
     if (W >= H * 1.5) {
       target(f, W * (f.id === 0 ? 0.36 : 0.64), bounds.bottom - S * rand(0.5, 1.0));
@@ -637,18 +645,34 @@
       target(f, W * (f.id === 0 ? 0.32 : 0.68), H - S * 6.0 - (f.id === 0 ? fishSize * 0.3 : 0));
     }
   }
+  function startRest(f) {
+    // Occasional daytime rest: hover gently in place for a few seconds.
+    setState(f, 'rest', rand(5, 20));
+    f.tx = f.x;
+    f.ty = f.y;
+    f.nextRest = elapsed + rand(90, 180);
+  }
+
   function available(f) {
-    return f.state !== 'seek' && f.state !== 'sleep';
+    return f.state !== 'seek' && f.state !== 'sleep' && f.state !== 'rest';
   }
 
   function chooseNext(f) {
     const other = fish[1 - f.id];
-    const night = isNight();
+    if (isNight()) {
+      if (f.nightAwake > 0) {
+        wander(f, false);
+        f.timer = f.nightAwake;
+      } else {
+        startSleep(f);
+      }
+      return;
+    }
     const r = Math.random();
-    const sleepChance = night ? 0.72 : (f.full < 25 ? 0.30 : 0.10);
+    const sleepChance = elapsed >= (f.nextRest || 0) ? 0.25 : 0;
 
     if (r < sleepChance) {
-      startSleep(f);
+      startRest(f);
     } else if (r < sleepChance + 0.30 && available(other) && other.state !== 'play'
                && f.full >= 25 && other.full >= 25 && f.state !== 'play') {
       // Start a game of chase together.
@@ -660,7 +684,7 @@
       other.bubbleTimer = 1.2;
       target(f, rand(bounds.left, bounds.right), rand(bounds.top, H * 0.72));
       f.dartTimer = 1.4;
-    } else if (r < sleepChance + 0.48 && other.state !== 'sleep') {
+    } else if (r < sleepChance + 0.48 && other.state !== 'sleep' && other.state !== 'rest') {
       setState(f, 'social', rand(4, 6));
     } else {
       wander(f, false);
@@ -693,6 +717,22 @@
     const seekSpeed = Math.max(105, Math.max(W, H) / 4.2);
     f.timer -= dt;
     f.chew = Math.max(0, f.chew - dt);
+    if (f.nightAwake > 0) f.nightAwake = Math.max(0, f.nightAwake - dt);
+
+    const night = isNight();
+    if (f.state !== 'seek') {
+      if (night && f.state !== 'sleep' && !(f.nightAwake > 0)) {
+        startSleep(f);
+      } else if (!night && f.state === 'sleep') {
+        wander(f, false);
+      }
+    }
+
+    if (f.state === 'rest') {
+      move(f, f.tx, f.ty, base * 0.2, dt);
+      if (f.timer <= 0) wander(f, false);
+      return;
+    }
 
     if (f.state === 'seek') {
       if (!f.food || foods.indexOf(f.food) === -1) {
@@ -740,9 +780,6 @@
         f.vy *= Math.exp(-dt * 2);
         f.x = clamp(f.x + Math.sin(elapsed * 0.4 + f.phase) * 3 * dt, bounds.left, bounds.right);
       }
-      if (f.timer <= 0 && (f.asleep || f.timer < -15)) wander(f, false);
-      // Wake up gently in the morning.
-      if (!isNight() && f.timer > 16) f.timer = rand(2, 8);
       return;
     }
 
@@ -867,6 +904,12 @@
     }
     p.owner = winner.id;
 
+    if (isNight()) {
+      // Food briefly wakes the fish that goes to eat; it returns to sleep afterward.
+      winner.nightAwake = 2;
+      if (winner.state === 'sleep') p.notice = 0.8;
+    }
+
     const loser = fish[1 - winner.id];
     if (winner.state !== 'seek') {
       if (winner.state === 'play' && loser.state === 'play') wander(loser, false);
@@ -903,6 +946,7 @@
     f.eaten += 1;
     f.chew = 0.35;
     f.food = null;
+    if (isNight()) f.nightAwake = 2;
 
     effects.push({
       x: f.x, y: drawY(f) - fishSize * 0.6,
@@ -984,6 +1028,7 @@
   }
 
   // ---- Drawing ------------------------------------------------------------
+  let lastHudBrightness = '';
   function text(str, x, y, color, size, align) {
     ctx.fillStyle = color;
     setFont(size || S);
@@ -1104,8 +1149,9 @@
     }
     const hud = document.querySelector('header');
     const hudBrightness = (1 - darkness * 0.18).toFixed(2);
-    if (hud.style.opacity !== hudBrightness && !(hudBrightness === '1.00' && hud.style.opacity === '1')) {
+    if (hudBrightness !== lastHudBrightness) {
       hud.style.opacity = hudBrightness;
+      lastHudBrightness = hudBrightness;
     }
   }
 
