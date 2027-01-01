@@ -263,41 +263,164 @@
     });
   }
 
-  function load() {
+  // localStorage is synchronous; IndexedDB keeps a second copy as a backup.
+  // Both store the same snapshot, including the time it was saved.
+  let database = null;
+  let databasePromise = null;
+  let storageReady = false;
+  let startupComplete = false;
+
+  function validSave(data) {
+    return !!data && typeof data === 'object' && Array.isArray(data.fish)
+      && typeof data.savedAt === 'number' && isFinite(data.savedAt);
+  }
+
+  function readLocal() {
     try {
       const raw = window.localStorage.getItem(CONFIG.storageKey);
-      if (!raw) return;
+      if (!raw) return null;
       const data = JSON.parse(raw);
-      if (!data || !Array.isArray(data.fish)) return;
-      fish.forEach(function (f, i) {
-        const saved = data.fish[i];
-        if (!saved || typeof saved !== 'object') return;
-        f.name = cleanName(saved.name, i);
-        f.full = validStat(saved.full, f.full);
-        f.happy = validStat(saved.happy, f.happy);
-        f.eaten = typeof saved.eaten === 'number' && isFinite(saved.eaten)
-          ? Math.max(0, Math.floor(saved.eaten)) : 0;
-      });
-      if (typeof data.savedAt === 'number' && isFinite(data.savedAt)) {
-        lastStats = Math.min(data.savedAt, Date.now());
+      if (data && Array.isArray(data.fish) && typeof data.savedAt !== 'number') {
+        data.savedAt = 0;
       }
+      return validSave(data) ? data : null;
     } catch (e) {
-      // Private browsing or damaged data: the game still works for this session.
+      return null;
     }
   }
 
-  function save() {
-    advanceStats();
+  function writeLocal(data) {
     try {
-      window.localStorage.setItem(CONFIG.storageKey, JSON.stringify({
-        savedAt: Date.now(),
-        fish: fish.map(function (f) {
-          return { name: f.name, full: f.full, happy: f.happy, eaten: f.eaten };
-        })
-      }));
+      window.localStorage.setItem(CONFIG.storageKey, JSON.stringify(data));
+      return true;
     } catch (e) {
-      // Storage may be unavailable or full.
+      // Private browsing or full storage: IndexedDB may still work.
+      return false;
     }
+  }
+
+  function openDatabase() {
+    if (databasePromise) return databasePromise;
+    databasePromise = new Promise(function (resolve) {
+      try {
+        const request = window.indexedDB.open('fishy', 1);
+        request.onupgradeneeded = function () {
+          try {
+            const db = request.result;
+            if (!db.objectStoreNames.contains('state')) db.createObjectStore('state');
+          } catch (e) {
+            try { request.transaction.abort(); } catch (ignored) {}
+          }
+        };
+        request.onsuccess = function () {
+          try {
+            database = request.result;
+            database.onversionchange = function () {
+              try { database.close(); } catch (e) {}
+              database = null;
+            };
+            resolve(database);
+          } catch (e) { resolve(null); }
+        };
+        request.onerror = function () { resolve(null); };
+        request.onblocked = function () { resolve(null); };
+      } catch (e) {
+        resolve(null);
+      }
+    });
+    return databasePromise;
+  }
+
+  function readDatabase() {
+    return openDatabase().then(function (db) {
+      return new Promise(function (resolve) {
+        if (!db) { resolve(null); return; }
+        try {
+          const tx = db.transaction('state', 'readonly');
+          const request = tx.objectStore('state').get(CONFIG.storageKey);
+          request.onsuccess = function () {
+            try {
+              const data = request.result;
+              resolve(validSave(data) ? data : null);
+            } catch (e) { resolve(null); }
+          };
+          request.onerror = function () { resolve(null); };
+          tx.onabort = function () { resolve(null); };
+        } catch (e) { resolve(null); }
+      });
+    });
+  }
+
+  let latestSnapshot = null;
+  function writeDatabase(data) {
+    try {
+      if (!database) {
+        // If the database opens later, write the newest snapshot then.
+        openDatabase().then(function (db) {
+          if (db && latestSnapshot === data) writeDatabase(data);
+        });
+        return;
+      }
+      const tx = database.transaction('state', 'readwrite');
+      tx.objectStore('state').put(data, CONFIG.storageKey);
+      tx.onerror = function () {};
+      tx.onabort = function () {};
+    } catch (e) {
+      // The localStorage copy remains available if IndexedDB fails.
+    }
+  }
+
+  function applySave(data) {
+    if (!data) return;
+    fish.forEach(function (f, i) {
+      const saved = data.fish[i];
+      if (!saved || typeof saved !== 'object') return;
+      f.name = cleanName(saved.name, i);
+      f.full = validStat(saved.full, f.full);
+      f.happy = validStat(saved.happy, f.happy);
+      f.eaten = typeof saved.eaten === 'number' && isFinite(saved.eaten)
+        ? Math.max(0, Math.floor(saved.eaten)) : 0;
+    });
+    if (typeof data.savedAt === 'number' && isFinite(data.savedAt)) {
+      lastStats = Math.min(data.savedAt, Date.now());
+    }
+  }
+
+  // Wait for both stores before starting, so default values cannot overwrite a backup.
+  function load(done) {
+    let finished = false;
+    function finish(backup) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeout);
+      const local = readLocal();
+      const chosen = backup && (!local || backup.savedAt > local.savedAt) ? backup : local;
+      applySave(chosen);
+      storageReady = true;
+      if (chosen) {
+        latestSnapshot = chosen;
+        if (chosen === backup) writeLocal(chosen);
+        if (!backup || backup.savedAt < chosen.savedAt) writeDatabase(chosen);
+      }
+      done();
+    }
+    // Don't leave the aquarium blank if a browser's IndexedDB never responds.
+    const timeout = setTimeout(function () { finish(null); }, 2000);
+    readDatabase().then(finish, function () { finish(null); });
+  }
+
+  function save() {
+    if (!storageReady) return;
+    advanceStats();
+    const data = {
+      savedAt: Date.now(),
+      fish: fish.map(function (f) {
+        return { name: f.name, full: f.full, happy: f.happy, eaten: f.eaten };
+      })
+    };
+    latestSnapshot = data;
+    writeLocal(data);
+    writeDatabase(data);
   }
 
   // ---- HUD ----------------------------------------------------------------
@@ -1020,7 +1143,9 @@
     if (previousFocus && previousFocus.focus) previousFocus.focus();
     resize();
   }
-  document.getElementById('settings').addEventListener('click', function () { openRename(0); });
+  document.getElementById('settings').addEventListener('click', function () {
+    if (startupComplete) openRename(0);
+  });
   document.getElementById('cancel').addEventListener('click', closeRename);
   document.getElementById('form').addEventListener('submit', function (e) {
     e.preventDefault();
@@ -1061,13 +1186,10 @@
     window.requestAnimationFrame(frame);
   }
 
-  load();
-  advanceStats();
-  updateHUD();
-  resize();
 
   let resizeTimer = null;
   function scheduleResize() {
+    if (!startupComplete) return;
     resize();
     clearTimeout(resizeTimer);
     // iOS may report the final dimensions slightly after an orientation change.
@@ -1077,6 +1199,7 @@
   window.addEventListener('orientationchange', scheduleResize);
 
   document.addEventListener('visibilitychange', function () {
+    if (!startupComplete) return;
     advanceStats();
     lastFrame = 0;
     updateHUD();
@@ -1084,14 +1207,21 @@
   });
   window.addEventListener('pagehide', save);
   window.addEventListener('pageshow', function () {
+    if (!startupComplete) return;
     advanceStats();
     lastFrame = 0;
     updateHUD();
     resize();
   });
 
-  save();
-  window.requestAnimationFrame(frame);
+  load(function () {
+    advanceStats();
+    updateHUD();
+    startupComplete = true;
+    resize();
+    save();
+    window.requestAnimationFrame(frame);
+  });
 })();
 </script>
 </body>
