@@ -849,6 +849,7 @@
     if (isFull(winner)) winner = order[1];
 
     foods.push(p);
+    save();
     if (isFull(winner) || queued(winner).length >= 2) {
       p.ignored = true;
       return;
