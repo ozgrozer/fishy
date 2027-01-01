@@ -938,9 +938,9 @@
     // Fry and juveniles mostly dart between sheltered spots near the plants.
     if (stage <= 1 && !continueAway && Math.random() < 0.85) {
       const right = (fish.indexOf(f) % 2 === 1) !== (Math.random() < 0.12);
-      const distance = S * rand(2.5, 6.5);
+      const distance = S * rand(4.5, 8.5);
       target(f, right ? W - distance : distance,
-        Math.max(bounds.top, H - S * rand(2.5, 8.5)));
+        Math.max(bounds.top, H - S * rand(5.5, 9.5)));
       return;
     }
     if (continueAway) {
@@ -1504,7 +1504,7 @@
       const labelSize = Math.max(10, Math.round(S * 0.65));
       setFont(labelSize);
       const halfLabel = ctx.measureText(f.name).width / 2;
-      const labelX = clamp(f.x, S + halfLabel, W - S - halfLabel);
+      const labelX = clamp(f.x, S * 1.25 + halfLabel, W - S * 1.25 - halfLabel);
       const labelY = y - size * 0.48 - labelSize * 0.7;
       text(f.name, labelX, labelY, color, labelSize);
 
