@@ -39,7 +39,7 @@
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto auto;
       gap: 3px 12px;
-      padding: 0 40px 0 0;
+      padding: 0;
       font-size: 12px;
       pointer-events: none;
       text-shadow: 0 0 3px #000, 0 0 2px #000, 0 0 1px #000;
@@ -50,13 +50,22 @@
       color: inherit; font-size: inherit; cursor: pointer;
       touch-action: manipulation;
     }
-    #settings {
+    #settings, #clean {
       position: absolute; top: -8px; right: -4px; z-index: 2;
       pointer-events: auto;
       display: flex; align-items: center; justify-content: center;
       width: 44px; height: 44px; color: #55d6e8;
     }
-    #settings svg { display: block; width: 22px; height: 22px; }
+    #clean { right: 40px; }
+    #settings svg, #clean svg { display: block; width: 22px; height: 22px; }
+    #water-line {
+      grid-column: 1 / -1;
+      display: flex; min-width: 0; white-space: nowrap;
+    }
+    #water-line .bar { color: #55d6e8; }
+    #water-line .bar .empty { color: #285f68; }
+    #water-line.low .bar { color: #c6c66a; }
+    #water-line.low .bar .empty { color: #6b6938; }
     .stats {
       min-width: 0; display: flex; flex-wrap: nowrap;
       align-items: center; gap: 0 0.65em; white-space: nowrap;
@@ -136,7 +145,7 @@
       header {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         grid-template-rows: none;
-        gap: 3px 14px; padding: 0 40px 0 0; font-size: 12px;
+        gap: 3px 14px; padding: 0; font-size: 12px;
       }
       #settings { top: -8px; right: -4px; }
     }
@@ -160,6 +169,16 @@
     <section id="tank">
       <canvas id="canvas" aria-label="Aquarium. Tap to drop food for the fish."></canvas>
       <header>
+        <button id="clean" type="button" aria-label="Clean tank" title="Clean tank">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M20 11a8 8 0 1 0-2.3 5.7"/>
+            <path d="M20 4v7h-7"/>
+            <path d="M12 8.5s-3 3.6-3 5.3a3 3 0 0 0 6 0c0-1.7-3-5.3-3-5.3z"/>
+          </svg>
+        </button>
+        <section id="water-line" aria-label="Tank water">
+          <div class="stat"><span class="label">WATER</span><span class="bar" role="meter" aria-label="Water quality" aria-valuemin="0" aria-valuemax="100"></span></div>
+        </section>
         <button id="settings" type="button" aria-label="Settings" aria-haspopup="dialog" title="Settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
             <path d="M9.7 3h4.6l.5 2.3 1.8 1 2.2-.9 2.3 4-1.8 1.6v2l1.8 1.6-2.3 4-2.2-.9-1.8 1-.5 2.3H9.7l-.5-2.3-1.8-1-2.2.9-2.3-4 1.8-1.6v-2L2.9 9.4l2.3-4 2.2.9 1.8-1z"/>
@@ -739,6 +758,9 @@
 
   function updateHUD() {
     syncPanels();
+    const waterLine = document.getElementById('water-line');
+    drawBar(waterLine.querySelector('.bar'), water, 'Water quality');
+    waterLine.classList.toggle('low', water < 50);
     fish.forEach(function (f, i) {
       const p = panels[i];
       if (p.name.textContent !== f.name) p.name.textContent = f.name;
@@ -762,23 +784,34 @@
   }
 
   function hudFits(hud) {
-    const sections = hud.querySelectorAll('.stats');
+    const sections = Array.prototype.slice.call(hud.querySelectorAll('.stats'));
+    sections.unshift(document.getElementById('water-line'));
+    const gear = document.getElementById('settings').getBoundingClientRect();
+    const cleaner = document.getElementById('clean').getBoundingClientRect();
+    // Only reserve room for the controls on rows that sit beside them.
+    sections.forEach(function (section) {
+      const sr = section.getBoundingClientRect();
+      let padding = 0;
+      if (sr.top < Math.max(gear.bottom, cleaner.bottom) && sr.bottom > Math.min(gear.top, cleaner.top)) {
+        padding = Math.ceil(Math.max(0, sr.right - cleaner.left));
+      }
+      const value = padding ? padding + 'px' : '0px';
+      if (section.style.paddingRight !== value) section.style.paddingRight = value;
+    });
     for (let i = 0; i < sections.length; i++) {
       const section = sections[i];
       const sr = section.getBoundingClientRect();
+      const right = sr.right - (parseFloat(section.style.paddingRight) || 0);
       for (let j = 0; j < section.children.length; j++) {
         const r = section.children[j].getBoundingClientRect();
-        if (r.left < sr.left - 0.5 || r.right > sr.right + 0.5) return false;
+        if (r.left < sr.left - 0.5 || r.right > right + 0.5) return false;
+        for (let k = 0; k < section.children[j].children.length; k++) {
+          const inner = section.children[j].children[k].getBoundingClientRect();
+          if (inner.right > right + 0.5) return false;
+        }
       }
     }
-    const hudRect = hud.getBoundingClientRect();
-    const gear = document.getElementById('settings').getBoundingClientRect();
-    // Leave the top-right corner clear for the settings gear.
-    for (let i = 0; i < sections.length; i++) {
-      const sr = sections[i].getBoundingClientRect();
-      if (sr.top < gear.bottom && sr.bottom > gear.top && sr.right > gear.left + 1) return false;
-    }
-    return hudRect.height <= H * 0.4;
+    return hud.getBoundingClientRect().height <= H * 0.4;
   }
 
   // Keep every fish on one line. Landscape uses two columns when they fit readably.
@@ -1718,7 +1751,7 @@
     if (!W || modal.classList.contains('open')) return false;
     let el = e.target;
     while (el) {
-      if (el.id === 'settings' || el.id === 'modal') return false;
+      if (el.id === 'settings' || el.id === 'clean' || el.id === 'modal') return false;
       el = el.parentNode;
     }
     return true;
