@@ -501,6 +501,7 @@
 
   // ---- HUD ----------------------------------------------------------------
   let barLength = 8;
+  let hudBottom = 0;
   const panels = Array.prototype.map.call(document.querySelectorAll('.stats'), function (panel) {
     return {
       name: panel.querySelector('.name'),
@@ -629,6 +630,7 @@
     hud.style.left = inset + 'px';
     hud.style.right = Math.max(14, inset - 8) + 'px';
     fitHUD(hud);
+    hudBottom = inset + hud.offsetHeight;
 
     bounds = {
       left: S + fishW / 2,
@@ -1158,7 +1160,12 @@
     drawSeaweed(true);
 
     bubbles.forEach(function (b) {
+      // Fade bubbles out below the HUD so they don't cover the fish stats.
+      const alpha = clamp((b.y - hudBottom) / S, 0, 1);
+      if (alpha <= 0) return;
+      ctx.globalAlpha = alpha;
       text('o', b.x, b.y, CONFIG.colors.blue, Math.max(9, Math.round(S * b.size)));
+      ctx.globalAlpha = 1;
     });
 
     foods.forEach(function (p) {
