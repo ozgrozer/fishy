@@ -122,6 +122,27 @@
       .name { flex: 0 0 100%; max-width: 100%; }
       #settings { top: -8px; right: -4px; }
     }
+    /* More fish: portrait puts each fish on one stacked row;
+       landscape uses compact blocks arranged in columns. */
+    @media (orientation: portrait) {
+      header.dense .stats {
+        display: flex; align-items: center; gap: 0 0.6em;
+      }
+      header.dense .name {
+        flex: 0 0 4.8em; min-width: 0; max-width: 4.8em;
+      }
+    }
+    @media (orientation: landscape) {
+      header.dense .stats {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto auto auto;
+        gap: 0;
+      }
+      header.dense .name { min-width: 0; max-width: 100%; grid-row: auto; }
+    }
+    header.dense .stat .label { width: 7.5ch; }
+
     @media (orientation: landscape) and (max-height: 500px) {
       .fields { grid-template-columns: 1fr 1fr; }
     }
@@ -509,13 +530,31 @@
   // ---- HUD ----------------------------------------------------------------
   let barLength = 8;
   let hudBottom = 0;
-  const panels = Array.prototype.map.call(document.querySelectorAll('.stats'), function (panel) {
-    return {
-      name: panel.querySelector('.name'),
-      full: panel.querySelectorAll('.bar')[0],
-      happy: panel.querySelectorAll('.bar')[1]
-    };
-  });
+  let panels = [];
+  function syncPanels() {
+    if (panels.length === fish.length && panels.every(function (p, i) { return p.fish === fish[i]; })) return;
+    const hud = document.querySelector('header');
+    panels.forEach(function (p) { hud.removeChild(p.section); });
+    // Remove the initial markup on the first render.
+    Array.prototype.slice.call(hud.querySelectorAll('.stats')).forEach(function (section) {
+      hud.removeChild(section);
+    });
+    panels = fish.map(function (f) {
+      const section = document.createElement('section');
+      section.className = 'stats';
+      section.innerHTML =
+        '<div class="name"></div>' +
+        '<div class="stat"><span class="label">HUNGER:</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>' +
+        '<div class="stat"><span class="label">HAPPY:</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>';
+      hud.appendChild(section);
+      return {
+        fish: f, section: section,
+        name: section.querySelector('.name'),
+        full: section.querySelectorAll('.bar')[0],
+        happy: section.querySelectorAll('.bar')[1]
+      };
+    });
+  }
 
   function drawBar(el, value, label) {
     const n = clamp(Math.round(value / 100 * barLength), 0, barLength);
@@ -537,6 +576,7 @@
   }
 
   function updateHUD() {
+    syncPanels();
     fish.forEach(function (f, i) {
       const p = panels[i];
       if (p.name.textContent !== f.name) p.name.textContent = f.name;
@@ -549,53 +589,64 @@
     });
   }
 
-  // Reduce font size first, then shorten the bars on particularly narrow screens.
   function hudFits(hud) {
-    const landscape = window.matchMedia('(orientation: landscape)').matches;
     const sections = hud.querySelectorAll('.stats');
     for (let i = 0; i < sections.length; i++) {
       const section = sections[i];
       const sr = section.getBoundingClientRect();
-      const stats = section.querySelectorAll('.stat');
-      if (landscape) {
-        let total = 0;
-        for (let j = 0; j < stats.length; j++) {
-          const label = stats[j].querySelector('.label');
-          const bar = stats[j].querySelector('.bar');
-          total += label.getBoundingClientRect().width + bar.getBoundingClientRect().width;
+      const items = section.querySelectorAll('.name, .stat');
+      for (let j = 0; j < items.length; j++) {
+        const item = items[j];
+        const r = item.getBoundingClientRect();
+        let width = r.width;
+        if (item.className === 'stat') {
+          width = item.querySelector('.label').getBoundingClientRect().width
+            + item.querySelector('.bar').getBoundingClientRect().width;
         }
-        const gap = parseFloat(window.getComputedStyle(section).fontSize) * 0.9;
-        if (total + gap > sr.width + 0.5) return false;
-      } else {
-        for (let j = 0; j < stats.length; j++) {
-          const label = stats[j].querySelector('.label');
-          const bar = stats[j].querySelector('.bar');
-          const left = stats[j].getBoundingClientRect().left;
-          if (left + label.getBoundingClientRect().width + bar.getBoundingClientRect().width > sr.right + 0.5) return false;
-        }
+        if (r.left < sr.left - 0.5 || r.left + width > sr.right + 0.5) return false;
       }
     }
-    return true;
+    const landscape = window.matchMedia('(orientation: landscape)').matches;
+    const limit = H * (landscape ? 0.34 : 0.32);
+    return hud.offsetHeight <= limit;
   }
 
+  // Try readable layouts first; shrink fonts and shorten bars only when needed.
   function fitHUD(hud) {
     hud.style.fontSize = '';
-    let size = parseFloat(window.getComputedStyle(hud).fontSize);
-    barLength = 8;
-    updateHUD();
-    while (!hudFits(hud)) {
-      if (size > 11) {
-        size -= 0.5;
-      } else if (barLength > 5) {
-        barLength--;
-        updateHUD();
-        continue;
-      } else if (size > 8) {
-        size -= 0.5;
-      } else {
-        break;
-      }
+    const base = parseFloat(window.getComputedStyle(hud).fontSize);
+    const landscape = window.matchMedia('(orientation: landscape)').matches;
+    const n = fish.length;
+    hud.classList.remove('dense');
+    if (landscape) {
+      const cols = n <= 2 ? 2 : Math.min(4, n);
+      hud.style.gridTemplateColumns = 'repeat(' + cols + ', minmax(0, 1fr))';
+      if (n >= 3) hud.classList.add('dense');
+    } else {
+      hud.style.gridTemplateColumns = 'minmax(0, 1fr)';
+      if (n >= 4) hud.classList.add('dense');
+    }
+    hud.style.gridTemplateRows = 'none';
+    hud.style.gap = n >= 4 ? '3px 10px' : '';
+
+    const sizes = [];
+    for (let size = base; size > 8; size -= 0.5) sizes.push(size);
+    sizes.push(8);
+
+    for (let k = 0; k < sizes.length; k++) {
+      const size = sizes[k];
       hud.style.fontSize = size + 'px';
+      const lengths = size <= 11 ? [8, 7, 6, 5, 4] : [8];
+      // Prefer slightly smaller text before shortening bars.
+      const tryLengths = size > 10 ? [8] : lengths;
+      for (let l = 0; l < tryLengths.length; l++) {
+        if (barLength !== tryLengths[l]) {
+          barLength = tryLengths[l];
+          updateHUD();
+        }
+        updateHUD();
+        if (hudFits(hud)) return;
+      }
     }
   }
 
