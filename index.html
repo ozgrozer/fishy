@@ -83,13 +83,18 @@
       text-overflow: ellipsis; white-space: nowrap;
       text-align: left; line-height: 1.3; font-weight: bold;
     }
-    .stat { display: flex; flex: none; align-items: baseline; white-space: nowrap; line-height: 1.3; }
-    .stat .label { display: inline-block; flex: none; margin-right: 0.5ch; }
-    .bar { color: #7ee787; white-space: pre; }
+    .stat, .age { display: flex; flex: none; align-items: center; white-space: nowrap; line-height: 1; }
+    header .label { display: inline-block; flex: none; line-height: 1; margin-right: 0.5ch; }
+    /* Center the visible glyphs against the uppercase labels. */
+    .bar {
+      display: inline-block; position: relative; top: -0.0625em;
+      color: #7ee787; white-space: pre; line-height: 1;
+    }
     .bar .empty { color: #5b9b64; }
-    .age { display: flex; flex: none; align-items: baseline; white-space: nowrap; line-height: 1.3; }
-    .age .label { margin-right: 0.5ch; }
-    .age-value { color: #f2f0e8; }
+    .age-value {
+      display: inline-block; position: relative; top: 0.042em;
+      color: #f2f0e8; line-height: 1;
+    }
     #tank { position: relative; flex: 1; min-height: 0; touch-action: none; }
     canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
     #modal {
