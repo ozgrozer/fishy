@@ -2,7 +2,7 @@
 
 A tiny ASCII aquarium with two fish to feed.
 
-Tap anywhere in the tank, including over the stats, to drop food; the nearest fish swims over and eats it. Use the settings gear in the top right to rename the fish. Names and stats are saved in your browser's localStorage with an IndexedDB backup, and the stats keep changing slowly while the game is closed. The HUNGER bar shows how full a fish is.
+Tap anywhere in the tank, including over the stats, to drop food; the nearest fish swims over and eats it. Use the settings gear in the top right to add, delete, rename, or recolor fish. The aquarium holds one to eight fish and starts with Leo and Mia. Names and stats are saved in your browser's localStorage with an IndexedDB backup, and the stats keep changing slowly while the game is closed. The HUNGER bar shows how full a fish is.
 
 The aquarium follows your local time. Lights are on from 07:00 to 22:00, with a gradual dawn and dusk. The fish are active during the day and sleep at night.
 
