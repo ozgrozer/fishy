@@ -2203,6 +2203,17 @@
     resize();
   });
 
+  let offlineRegistered = false;
+  function registerOffline() {
+    if (offlineRegistered) return;
+    offlineRegistered = true;
+    try {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function () {
+        // The aquarium still works online if offline caching is unavailable.
+      });
+    } catch (e) {}
+  }
+
   load(function () {
     advanceStats();
     updateHUD();
@@ -2210,6 +2221,10 @@
     resize();
     save();
     window.requestAnimationFrame(frame);
+    if ('serviceWorker' in navigator &&
+        (window.location.protocol === 'https:' || window.location.protocol === 'http:')) {
+      registerOffline();
+    }
   });
 })();
 </script>
