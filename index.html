@@ -59,12 +59,12 @@
     #settings svg { display: block; width: 22px; height: 22px; }
     .stats {
       min-width: 0; display: grid;
-      grid-template-columns: minmax(3.5em, auto) minmax(0, 1fr);
+      grid-template-columns: auto minmax(0, 1fr);
       grid-template-rows: auto auto;
       column-gap: 0.8em; align-items: center;
     }
     .name {
-      display: block; grid-row: 1 / span 2; max-width: 100%; overflow: hidden;
+      display: block; grid-row: 1 / span 2; max-width: 6.5em; min-width: 3.5em; overflow: hidden;
       text-overflow: ellipsis; white-space: nowrap;
       text-align: left; line-height: 1.3;
       font-weight: bold;
@@ -301,6 +301,7 @@
   }
 
   // ---- HUD ----------------------------------------------------------------
+  let barLength = 8;
   const panels = Array.prototype.map.call(document.querySelectorAll('.stats'), function (panel) {
     return {
       name: panel.querySelector('.name'),
@@ -310,17 +311,18 @@
   });
 
   function drawBar(el, value, label) {
-    const n = clamp(Math.round(value / 100 * 8), 0, 8);
-    if (el.getAttribute('data-n') !== String(n)) {
+    const n = clamp(Math.round(value / 100 * barLength), 0, barLength);
+    if (el.getAttribute('data-n') !== String(n) || el.getAttribute('data-length') !== String(barLength)) {
       el.textContent = '';
       const filled = document.createElement('span');
       filled.textContent = '|'.repeat(n);
       const empty = document.createElement('span');
       empty.className = 'empty';
-      empty.textContent = '.'.repeat(8 - n);
+      empty.textContent = '.'.repeat(barLength - n);
       el.appendChild(filled);
       el.appendChild(empty);
       el.setAttribute('data-n', String(n));
+      el.setAttribute('data-length', String(barLength));
     }
     el.setAttribute('aria-valuenow', String(Math.round(value)));
     el.setAttribute('aria-label', label);
@@ -334,6 +336,56 @@
       drawBar(p.full, f.full, f.name + ' fullness');
       drawBar(p.happy, f.happy, f.name + ' happiness');
     });
+  }
+
+  // Reduce font size first, then shorten the bars on particularly narrow screens.
+  function hudFits(hud) {
+    const landscape = window.matchMedia('(orientation: landscape)').matches;
+    const sections = hud.querySelectorAll('.stats');
+    for (let i = 0; i < sections.length; i++) {
+      const section = sections[i];
+      const sr = section.getBoundingClientRect();
+      const stats = section.querySelectorAll('.stat');
+      if (landscape) {
+        let total = 0;
+        for (let j = 0; j < stats.length; j++) {
+          const label = stats[j].querySelector('.label');
+          const bar = stats[j].querySelector('.bar');
+          total += label.getBoundingClientRect().width + bar.getBoundingClientRect().width;
+        }
+        const gap = parseFloat(window.getComputedStyle(section).fontSize) * 0.9;
+        if (total + gap > sr.width + 0.5) return false;
+      } else {
+        for (let j = 0; j < stats.length; j++) {
+          const label = stats[j].querySelector('.label');
+          const bar = stats[j].querySelector('.bar');
+          const left = stats[j].getBoundingClientRect().left;
+          if (left + label.getBoundingClientRect().width + bar.getBoundingClientRect().width > sr.right + 0.5) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function fitHUD(hud) {
+    hud.style.fontSize = '';
+    let size = parseFloat(window.getComputedStyle(hud).fontSize);
+    barLength = 8;
+    updateHUD();
+    while (!hudFits(hud)) {
+      if (size > 11) {
+        size -= 0.5;
+      } else if (barLength > 5) {
+        barLength--;
+        updateHUD();
+        continue;
+      } else if (size > 8) {
+        size -= 0.5;
+      } else {
+        break;
+      }
+      hud.style.fontSize = size + 'px';
+    }
   }
 
   // ---- Layout -------------------------------------------------------------
@@ -377,6 +429,7 @@
     hud.style.top = inset + 'px';
     hud.style.left = inset + 'px';
     hud.style.right = Math.max(14, inset - 8) + 'px';
+    fitHUD(hud);
 
     bounds = {
       left: S + fishW / 2,
