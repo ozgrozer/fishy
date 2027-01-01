@@ -977,7 +977,11 @@
     closeRename();
   });
   modal.addEventListener('click', function (e) {
+    e.stopPropagation();
     if (e.target === modal) closeRename();
+  });
+  document.getElementById('settings').addEventListener('click', function (e) {
+    e.stopPropagation();
   });
   document.addEventListener('keydown', function (e) {
     if (!modal.classList.contains('open')) return;
