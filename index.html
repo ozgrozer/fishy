@@ -70,6 +70,9 @@
     .stat .label { display: inline-block; flex: none; margin-right: 0.5ch; }
     .bar { color: #7ee787; white-space: pre; }
     .bar .empty { color: #3d7044; }
+    .age { display: flex; flex: none; align-items: baseline; white-space: nowrap; line-height: 1.3; }
+    .age .label { margin-right: 0.5ch; }
+    .age-value { color: #f3e6a2; }
     #tank { position: relative; flex: 1; min-height: 0; touch-action: none; }
     canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
     #modal {
@@ -277,6 +280,16 @@
   function lengthAt(days) {
     return GROWTH.maxMm - (GROWTH.maxMm - GROWTH.birthMm) * Math.exp(-GROWTH.k * Math.max(0, days));
   }
+
+  function stageIndex(f) {
+    if (f.sizeMm < 11) return 0;
+    if (f.sizeMm < 23) return 1;
+    if (f.sizeMm < 36) return 2;
+    if (f.sizeMm < 47) return 3;
+    return 4;
+  }
+  const STAGES = ['fry', 'juvenile', 'young', 'adult', 'big adult'];
+  function stageName(f) { return STAGES[stageIndex(f)]; }
 
   function makeFish(index, id) {
     if (typeof id !== 'number') id = nextFishId;
@@ -589,6 +602,14 @@
   }
 
   // ---- HUD ----------------------------------------------------------------
+  function ageText(f) {
+    const days = Math.floor(Math.max(0, Date.now() - f.birthAt) / DAY_MS);
+    if (days < 14) return days + 'd';
+    if (days < 60) return Math.floor(days / 7) + 'w';
+    if (days < 365) return Math.floor(days / 30) + 'mo';
+    return Math.floor(days / 365) + 'y';
+  }
+
   let barLength = 6;
   let hudBottom = 0;
   let panels = [];
@@ -606,13 +627,15 @@
       section.innerHTML =
         '<div class="name"></div>' +
         '<div class="stat"><span class="label">HUNGER</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>' +
-        '<div class="stat"><span class="label">HAPPY</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>';
+        '<div class="stat"><span class="label">HAPPY</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>' +
+        '<div class="age"><span class="label">AGE</span><span class="age-value"></span></div>';
       hud.appendChild(section);
       return {
         fish: f, section: section,
         name: section.querySelector('.name'),
         full: section.querySelectorAll('.bar')[0],
-        happy: section.querySelectorAll('.bar')[1]
+        happy: section.querySelectorAll('.bar')[1],
+        age: section.querySelector('.age-value')
       };
     });
   }
@@ -652,6 +675,11 @@
       }
       drawBar(p.full, f.full, f.name + ' fullness');
       drawBar(p.happy, f.happy, f.name + ' happiness');
+      const age = ageText(f);
+      if (p.age.textContent !== age) p.age.textContent = age;
+      const title = f.name + ': ' + stageName(f) + ', ' + (f.sizeMm / 10).toFixed(1) + ' cm';
+      if (p.section.title !== title) p.section.title = title;
+      p.section.setAttribute('aria-label', f.name);
     });
   }
 
@@ -1271,7 +1299,13 @@
 
     hudClock += dt;
     saveClock += dt;
-    if (hudClock >= 0.25) { hudClock = 0; updateHUD(); }
+    if (hudClock >= 0.25) {
+      hudClock = 0;
+      const before = panels.map(function (p) { return p.age.textContent.length; }).join(',');
+      updateHUD();
+      const after = panels.map(function (p) { return p.age.textContent.length; }).join(',');
+      if (before !== after) resize();
+    }
     if (saveClock >= 5) { saveClock = 0; save(); }
   }
 
