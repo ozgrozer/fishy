@@ -113,8 +113,13 @@
       header {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         grid-template-rows: auto;
-        gap: 18px; padding: 0 40px 0 0; font-size: 13px;
+        gap: 18px; padding: 0 40px 0 0; font-size: 12px;
       }
+      .stats {
+        display: flex; flex-wrap: wrap;
+        align-items: baseline; gap: 0 0.9em;
+      }
+      .name { flex: 0 0 100%; max-width: 100%; }
       #settings { top: -8px; right: -4px; }
     }
     @media (orientation: landscape) and (max-height: 500px) {
