@@ -1442,6 +1442,12 @@
     dropAt(e.clientX, e.clientY);
   });
   document.addEventListener('touchmove', function (e) {
+    // Allow scrolling the fish list inside settings, but not the page behind it.
+    let el = e.target;
+    while (el) {
+      if (el === fishList) return;
+      el = el.parentNode;
+    }
     if (e.cancelable) e.preventDefault();
   }, { passive: false });
   document.addEventListener('gesturestart', function (e) { e.preventDefault(); }, { passive: false });
@@ -1647,7 +1653,10 @@
     if (!modal.classList.contains('open')) return;
     if (e.key === 'Escape' || e.key === 'Esc') closeRename();
     if (e.key === 'Tab') {
-      const focusable = [inputs[0], inputs[1], document.getElementById('cancel'), document.getElementById('save')];
+      const focusable = Array.prototype.filter.call(
+        document.getElementById('form').querySelectorAll('input, button'),
+        function (el) { return !el.disabled; }
+      );
       const i = focusable.indexOf(document.activeElement);
       if (e.shiftKey && i <= 0) {
         e.preventDefault(); focusable[focusable.length - 1].focus();
