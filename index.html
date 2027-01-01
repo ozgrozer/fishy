@@ -832,7 +832,7 @@
       left: S + fishW / 2,
       right: W - S - fishW / 2,
       top: Math.max(S * 3.1, inset + hud.offsetHeight + fishSize * 1.35),
-      bottom: H - S * 1.25
+      bottom: H - S - fishSize * 0.6
     };
 
     if (first) {
@@ -843,9 +843,9 @@
     } else {
       fish.forEach(function (f) {
         const half = Math.min(fishW, spriteWidth(f)) / 2;
-        f.x = clamp(f.x, S + half, W - S - half);
+        f.x = clamp(f.x, edgeMargin(f), W - edgeMargin(f));
         f.y = clamp(f.y, bounds.top, bounds.bottom);
-        f.tx = clamp(f.tx, S + half, W - S - half);
+        f.tx = clamp(f.tx, edgeMargin(f), W - edgeMargin(f));
         f.ty = clamp(f.ty, bounds.top, bounds.bottom);
       });
       foods.forEach(function (p) {
@@ -873,7 +873,7 @@
       f.x = right ? W - distance : distance;
       f.y = H - S * (5 + Math.floor(index / 2) * 1.8);
     }
-    f.x = clamp(f.x, S + half, W - S - half);
+    f.x = clamp(f.x, edgeMargin(f), W - edgeMargin(f));
     f.y = clamp(f.y, bounds.top, bounds.bottom);
     f.nextRest = rand(45, 120);
     if (isNight()) {
@@ -901,6 +901,12 @@
     setFont(spriteFont(f));
     return ctx.measureText(SPRITES[stageIndex(f)]).width;
   }
+  function edgeMargin(f) {
+    setFont(Math.max(10, Math.round(S * 0.65)));
+    const labelWidth = ctx.measureText(f.name).width;
+    const width = Math.max(Math.min(fishW, spriteWidth(f)), Math.min(labelWidth, W * 0.4));
+    return S * 1.25 + width / 2;
+  }
   function fishSprite(f) {
     const sprite = SPRITES[stageIndex(f)];
     if (f.dir > 0) return sprite;
@@ -922,7 +928,7 @@
 
   function target(f, x, y) {
     const half = Math.min(fishW, spriteWidth(f)) / 2;
-    f.tx = clamp(x, S + half, W - S - half);
+    f.tx = clamp(x, edgeMargin(f), W - edgeMargin(f));
     f.ty = clamp(y, bounds.top, bounds.bottom);
   }
   function setState(f, state, duration) {
@@ -1051,7 +1057,7 @@
     f.vx += (desiredX - f.vx) * k;
     f.vy += (desiredY - f.vy) * k;
     const half = Math.min(fishW, spriteWidth(f)) / 2;
-    f.x = clamp(f.x + f.vx * dt, S + half, W - S - half);
+    f.x = clamp(f.x + f.vx * dt, edgeMargin(f), W - edgeMargin(f));
     f.y = clamp(f.y + f.vy * dt, bounds.top, bounds.bottom);
 
     const threshold = Math.max(8, S * 0.45);
@@ -1103,22 +1109,22 @@
         }
         // Aim the center at the pellet: the mouth reaches it first.
         // If directly above/below, keep the current facing direction.
-        move(f, clamp(p.x, S + spriteWidth(f) / 2, W - S - spriteWidth(f) / 2),
+        move(f, clamp(p.x, edgeMargin(f), W - edgeMargin(f)),
           clamp(p.y, bounds.top, bounds.bottom), seekSpeed * energy(f), dt);
 
         const m = mouth(f);
         const dx = p.x - f.x;
         // Allow a fish at the edge to face outward toward a nearby pellet.
-        const halfWidth = spriteWidth(f) / 2;
-        if ((f.x <= S + halfWidth + 1 && dx < 0) || (f.x >= W - S - halfWidth - 1 && dx > 0)) {
+        const edge = edgeMargin(f);
+        if ((f.x <= edge + 1 && dx < 0) || (f.x >= W - edge - 1 && dx > 0)) {
           f.dir = dx < 0 ? -1 : 1;
         }
         const size = spriteFont(f);
         const width = spriteWidth(f);
         const nearMouth = dist(m.x, m.y, p.x, p.y) < Math.max(10, size * 0.65);
         const nearBody = Math.abs(dx) < Math.max(10, width * 0.48) && Math.abs(drawY(f) - p.y) < Math.max(10, size * 0.48);
-        const stuckNearEdge = dist(f.x, f.y, clamp(p.x, S + halfWidth, W - S - halfWidth),
-          clamp(p.y, bounds.top, bounds.bottom)) < 5 && Math.abs(p.y - f.y) < fishSize;
+        const stuckNearEdge = dist(f.x, f.y, clamp(p.x, edge, W - edge),
+          clamp(p.y, bounds.top, bounds.bottom)) < 5 && Math.abs(p.y - f.y) < fishSize * 1.3;
         if (nearMouth || nearBody || stuckNearEdge) eat(f, p);
         return;
       }
