@@ -87,12 +87,20 @@
     header .label { display: inline-block; flex: none; line-height: 1; margin-right: 0.5ch; }
     /* Center the visible glyphs against the uppercase labels. */
     .bar {
-      display: inline-block; position: relative; top: -0.0625em;
+      display: flex; align-items: center;
       color: #7ee787; white-space: pre; line-height: 1;
+    }
+    .bar > span { display: block; line-height: 1; }
+    .bar > span:first-child {
+      -webkit-transform: translateY(-0.08em) scaleY(0.78);
+      transform: translateY(-0.08em) scaleY(0.78);
+      transform-origin: center;
     }
     .bar .empty { color: #5b9b64; }
     .age-value {
-      display: inline-block; position: relative; top: 0.042em;
+      display: flex; align-items: center;
+      -webkit-transform: translateY(0.025em);
+      transform: translateY(0.025em);
       color: #f2f0e8; line-height: 1;
     }
     #tank { position: relative; flex: 1; min-height: 0; touch-action: none; }
