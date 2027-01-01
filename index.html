@@ -58,6 +58,7 @@
     }
     #clean { right: 40px; }
     #settings svg, #clean svg { display: block; width: 22px; height: 22px; }
+    header.separate-controls #water-line { min-height: 38px; }
     #water-line {
       grid-column: 1 / -1;
       display: flex; min-width: 0; white-space: nowrap;
@@ -829,6 +830,7 @@
     const base = parseFloat(window.getComputedStyle(hud).fontSize);
     const landscape = window.matchMedia('(orientation: landscape)').matches;
     hud.classList.remove('dense');
+    hud.classList.remove('separate-controls');
     hud.style.gridTemplateRows = 'none';
 
     function attempt(cols, minimum, lengths) {
@@ -846,6 +848,10 @@
 
     if (landscape && fish.length > 1) {
       if (attempt(2, 9, [6, 5, 4])) return;
+      // Give narrow landscape columns the full width by placing fish below the controls.
+      hud.classList.add('separate-controls');
+      if (attempt(2, 8, [6, 5, 4])) return;
+      hud.classList.remove('separate-controls');
       // Very narrow landscape screens: stacked rows are easier to read.
       if (W < 600 && attempt(1, 9, [6, 5, 4])) return;
       attempt(2, 5, [4, 3]);
