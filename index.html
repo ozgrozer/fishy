@@ -114,15 +114,16 @@
         padding-bottom: calc(3px + env(safe-area-inset-bottom));
       }
       header {
-        grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) 32px;
         grid-template-rows: auto;
         gap: 18px; padding-bottom: 4px; font-size: 13px;
       }
       .titlebar {
-        grid-column: auto; flex-direction: column;
-        align-items: flex-start; justify-content: flex-start;
+        grid-column: 1; grid-row: 1;
+        align-items: flex-start; padding: 2px 0 0;
       }
-      h1 { line-height: 23px; }
+      #settings { top: -8px; right: -8px; }
+      h1 { line-height: 21px; }
       .name { min-height: 21px; line-height: 21px; }
       .stat { line-height: 1.3; }
     }
