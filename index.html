@@ -137,12 +137,12 @@
         </svg>
       </button>
       <section class="stats fish0" aria-label="First fish">
-        <button class="name" type="button" data-fish="0"></button>
+        <div class="name"></div>
         <div class="stat"><span class="label">HUNGER:</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>
         <div class="stat"><span class="label">HAPPY:</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>
       </section>
       <section class="stats fish1" aria-label="Second fish">
-        <button class="name" type="button" data-fish="1"></button>
+        <div class="name"></div>
         <div class="stat"><span class="label">HUNGER:</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>
         <div class="stat"><span class="label">HAPPY:</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>
       </section>
@@ -154,7 +154,7 @@
 
   <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <form id="form" autocomplete="off">
-      <h2 id="modal-title">&gt; rename your fish</h2>
+      <h2 id="modal-title">&gt; settings</h2>
       <div class="fields">
         <label class="field" style="color:#ffad4d">Fish 1
           <input id="name0" type="text" maxlength="10" placeholder="Leo" autocapitalize="words" spellcheck="false">
@@ -325,7 +325,6 @@
     fish.forEach(function (f, i) {
       const p = panels[i];
       if (p.name.textContent !== f.name) p.name.textContent = f.name;
-      p.name.setAttribute('aria-label', 'Rename ' + f.name);
       drawBar(p.full, f.full, f.name + ' fullness');
       drawBar(p.happy, f.happy, f.name + ' happiness');
     });
@@ -942,9 +941,6 @@
     resize();
   }
   document.getElementById('settings').addEventListener('click', function () { openRename(0); });
-  panels.forEach(function (p, i) {
-    p.name.addEventListener('click', function () { openRename(i); });
-  });
   document.getElementById('cancel').addEventListener('click', closeRename);
   document.getElementById('form').addEventListener('submit', function (e) {
     e.preventDefault();
