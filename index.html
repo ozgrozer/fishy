@@ -2225,6 +2225,16 @@
         (window.location.protocol === 'https:' || window.location.protocol === 'http:')) {
       registerOffline();
     }
+    try {
+      if (navigator.storage && typeof navigator.storage.persist === 'function') {
+        const persistence = navigator.storage.persist();
+        if (persistence && typeof persistence.catch === 'function') {
+          persistence.catch(function () {});
+        }
+      }
+    } catch (e) {
+      // Persistence is optional; the normal browser saves still work.
+    }
   });
 })();
 </script>
