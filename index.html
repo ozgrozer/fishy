@@ -1,0 +1,1029 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Fishy">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" content="A tiny ASCII aquarium with two fish to feed">
+  <title>Fishy</title>
+  <link rel="icon" href="data:,">
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #000; color: #55d6e8;
+      font-family: Menlo, Monaco, "Courier New", Courier, monospace;
+      touch-action: manipulation;
+      -webkit-user-select: none; user-select: none;
+      -webkit-touch-callout: none;
+      overscroll-behavior: none;
+    }
+    body { position: fixed; top: 0; right: 0; bottom: 0; left: 0; }
+    #app {
+      position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+      display: flex; flex-direction: column;
+      padding: 8px 10px 6px;
+      padding-top: calc(8px + env(safe-area-inset-top));
+      padding-right: calc(10px + env(safe-area-inset-right));
+      padding-bottom: calc(6px + env(safe-area-inset-bottom));
+      padding-left: calc(10px + env(safe-area-inset-left));
+    }
+    header {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      grid-template-rows: auto auto;
+      gap: 2px 12px;
+      padding: 0 2px 6px;
+      font-size: 14px;
+      flex: none;
+    }
+    .titlebar {
+      grid-column: 1 / -1;
+      display: flex; align-items: center; justify-content: space-between;
+      min-height: 32px;
+    }
+    h1 { margin: 0; font-size: 1em; font-weight: normal; letter-spacing: 0.5px; }
+    button, input { font-family: inherit; }
+    button {
+      background: transparent; border: 0; margin: 0; padding: 0;
+      color: inherit; font-size: inherit; cursor: pointer;
+      touch-action: manipulation;
+    }
+    #rename { color: #55d6e8; min-height: 32px; padding: 0 4px; font-size: 12px; }
+    .stats { min-width: 0; }
+    .name {
+      display: block; max-width: 100%; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap;
+      text-align: left; min-height: 26px; line-height: 26px;
+      font-weight: bold;
+    }
+    .fish0 .name { color: #ffad4d; }
+    .fish1 .name { color: #ff7eb6; }
+    .stat { display: flex; align-items: baseline; white-space: nowrap; line-height: 1.45; }
+    .stat .label { display: inline-block; width: 8ch; flex: none; }
+    .bar { color: #7ee787; white-space: pre; }
+    .bar .empty { color: #3d7044; }
+    #tank { position: relative; flex: 1; min-height: 0; touch-action: none; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+    footer {
+      flex: none; text-align: center; color: #3d9eaa;
+      font-size: 11px; line-height: 18px; padding-top: 3px;
+    }
+    #modal {
+      position: fixed; top: 0; right: 0; bottom: 0; left: 0;
+      background: rgba(0, 0, 0, 0.82);
+      display: none; align-items: center; justify-content: center;
+      padding: 16px; z-index: 10;
+      padding-top: calc(12px + env(safe-area-inset-top));
+      padding-bottom: calc(12px + env(safe-area-inset-bottom));
+      padding-left: calc(16px + env(safe-area-inset-left));
+      padding-right: calc(16px + env(safe-area-inset-right));
+    }
+    #modal.open { display: flex; }
+    form {
+      width: 100%; max-width: 380px; max-height: 100%;
+      background: #000; border: 1px dashed #55d6e8; padding: 14px 16px;
+    }
+    h2 { font-size: 16px; font-weight: normal; margin: 0 0 10px; }
+    .fields { display: grid; grid-template-columns: 1fr; gap: 8px; }
+    .field { display: block; font-size: 13px; }
+    .field input {
+      display: block; width: 100%; margin-top: 4px;
+      background: #000; color: inherit; border: 1px solid #397d86;
+      border-radius: 0; padding: 8px; font-size: 16px;
+      -webkit-user-select: text; user-select: text;
+      touch-action: manipulation;
+    }
+    #name0 { color: #ffad4d; }
+    #name1 { color: #ff7eb6; }
+    .help { color: #8faeae; font-size: 12px; line-height: 1.4; margin: 10px 0; }
+    .actions { display: flex; justify-content: flex-end; gap: 10px; }
+    .actions button { border: 1px dashed #55d6e8; padding: 7px 14px; min-height: 38px; }
+    #save { color: #7ee787; border-color: #7ee787; }
+
+    @media (orientation: landscape) {
+      #app {
+        padding: 5px 10px 3px;
+        padding-top: calc(5px + env(safe-area-inset-top));
+        padding-bottom: calc(3px + env(safe-area-inset-bottom));
+      }
+      header {
+        grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-rows: auto;
+        gap: 18px; padding-bottom: 4px; font-size: 13px;
+      }
+      .titlebar {
+        grid-column: auto; flex-direction: column;
+        align-items: flex-start; justify-content: flex-start;
+      }
+      h1 { line-height: 23px; }
+      #rename { padding: 0; }
+      .name { min-height: 21px; line-height: 21px; }
+      .stat { line-height: 1.3; }
+      footer { line-height: 14px; padding-top: 2px; font-size: 10px; }
+    }
+    @media (orientation: landscape) and (max-height: 500px) {
+      .fields { grid-template-columns: 1fr 1fr; }
+    }
+    @media (min-width: 900px) and (min-height: 600px) {
+      header { font-size: 17px; }
+      #rename { font-size: 14px; }
+      footer { font-size: 13px; line-height: 22px; }
+    }
+    @media (max-width: 340px) {
+      header { font-size: 12px; gap: 2px 6px; }
+    }
+  </style>
+</head>
+<body>
+  <main id="app">
+    <header>
+      <div class="titlebar">
+        <h1>FISHY v1.0</h1>
+        <button id="rename" type="button" aria-label="Rename fish">[rename]</button>
+      </div>
+      <section class="stats fish0" aria-label="First fish">
+        <button class="name" type="button" data-fish="0"></button>
+        <div class="stat"><span class="label">HUNGER:</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>
+        <div class="stat"><span class="label">HAPPY:</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>
+      </section>
+      <section class="stats fish1" aria-label="Second fish">
+        <button class="name" type="button" data-fish="1"></button>
+        <div class="stat"><span class="label">HUNGER:</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>
+        <div class="stat"><span class="label">HAPPY:</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>
+      </section>
+    </header>
+    <section id="tank">
+      <canvas id="canvas" aria-label="Aquarium. Tap to drop food for the fish."></canvas>
+    </section>
+    <footer>tap the tank to feed &middot; tap a name to rename</footer>
+  </main>
+
+  <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <form id="form" autocomplete="off">
+      <h2 id="modal-title">&gt; rename your fish</h2>
+      <div class="fields">
+        <label class="field" style="color:#ffad4d">Fish 1
+          <input id="name0" type="text" maxlength="10" placeholder="Me" autocapitalize="words" spellcheck="false">
+        </label>
+        <label class="field" style="color:#ff7eb6">Fish 2
+          <input id="name1" type="text" maxlength="10" placeholder="Wife" autocapitalize="words" spellcheck="false">
+        </label>
+      </div>
+      <p class="help">HUNGER shows how full each fish is. Food fills it up; it slowly drains over a few hours. Too much food makes a fish a little unhappy.</p>
+      <div class="actions">
+        <button id="cancel" type="button">[cancel]</button>
+        <button id="save" type="submit">[save]</button>
+      </div>
+    </form>
+  </div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* FISHY v1.0
+   * One canvas draws the tank; HTML draws the HUD and rename dialog.
+   * Written for older iOS Safari (ES2017, no external dependencies).
+   * Tweak CONFIG to change how quickly the fish get hungry or sad.
+   */
+  const CONFIG = {
+    storageKey: 'fishy.save.v1',
+    fullnessPerHour: 20,       // 100 -> 0 in five hours
+    happinessPerHour: 12,
+    hungryHappinessPerHour: 10, // extra happiness loss while very hungry
+    foodFullness: 12,
+    foodHappiness: 4,
+    overfeedHappiness: 5,
+    maxFood: 14,
+    settledLifetime: 12,       // seconds on the bottom before food disappears
+    colors: {
+      cyan: '#55d6e8', blue: '#398cff', green: '#7ee787',
+      food: '#f3e6a2', fish: ['#ffad4d', '#ff7eb6']
+    }
+  };
+  const FONT = 'Menlo, Monaco, "Courier New", Courier, monospace';
+  const DEFAULT_NAMES = ['Me', 'Wife'];
+  const tank = document.getElementById('tank');
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+  const modal = document.getElementById('modal');
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function rand(lo, hi) { return lo + Math.random() * (hi - lo); }
+  function dist(ax, ay, bx, by) {
+    const dx = ax - bx, dy = ay - by;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+  function isNight() {
+    const h = new Date().getHours();
+    return h >= 22 || h < 7;
+  }
+  function cleanName(value, index) {
+    if (typeof value !== 'string') return DEFAULT_NAMES[index];
+    const name = value.split('').filter(function (c) { const n = c.charCodeAt(0); return n >= 32 && n !== 127; }).join('').trim().slice(0, 10);
+    return name || DEFAULT_NAMES[index];
+  }
+  function validStat(value, fallback) {
+    return typeof value === 'number' && isFinite(value) ? clamp(value, 0, 100) : fallback;
+  }
+
+  // ---- Persistent state ---------------------------------------------------
+  let W = 0, H = 0, S = 18, fishSize = 26, fishW = 110, dpr = 1;
+  let bounds = { left: 0, right: 100, top: 0, bottom: 100 };
+  let foods = [], bubbles = [], effects = [];
+  let elapsed = 0, lastFrame = 0, lastStats = Date.now();
+  let saveClock = 0, hudClock = 0, bubbleClock = 0;
+  let nextId = 1;
+
+  const fish = [0, 1].map(function (i) {
+    return {
+      id: i, name: DEFAULT_NAMES[i], full: i === 0 ? 65 : 72,
+      happy: i === 0 ? 75 : 78, eaten: 0,
+      x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0,
+      dir: i === 0 ? 1 : -1, turn: 1,
+      state: 'wander', timer: 2 + i * 1.5,
+      food: null, phase: i * 2.1, chew: 0,
+      bubbleTimer: 0, asleep: false
+    };
+  });
+
+  // Apply real elapsed time. The same calculation runs while open and on return.
+  function advanceStats() {
+    const now = Date.now();
+    const hours = Math.max(0, (now - lastStats) / 3600000);
+    lastStats = now;
+    if (hours <= 0) return;
+    fish.forEach(function (f) {
+      // Part of a long absence may occur after the fish becomes very hungry.
+      const untilHungry = Math.max(0, (f.full - 25) / CONFIG.fullnessPerHour);
+      const hungryHours = Math.max(0, hours - untilHungry);
+      f.full = clamp(f.full - hours * CONFIG.fullnessPerHour, 0, 100);
+      f.happy = clamp(f.happy - hours * CONFIG.happinessPerHour
+        - hungryHours * CONFIG.hungryHappinessPerHour, 0, 100);
+    });
+  }
+
+  function load() {
+    try {
+      const raw = window.localStorage.getItem(CONFIG.storageKey);
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      if (!data || !Array.isArray(data.fish)) return;
+      fish.forEach(function (f, i) {
+        const saved = data.fish[i];
+        if (!saved || typeof saved !== 'object') return;
+        f.name = cleanName(saved.name, i);
+        f.full = validStat(saved.full, f.full);
+        f.happy = validStat(saved.happy, f.happy);
+        f.eaten = typeof saved.eaten === 'number' && isFinite(saved.eaten)
+          ? Math.max(0, Math.floor(saved.eaten)) : 0;
+      });
+      if (typeof data.savedAt === 'number' && isFinite(data.savedAt)) {
+        lastStats = Math.min(data.savedAt, Date.now());
+      }
+    } catch (e) {
+      // Private browsing or damaged data: the game still works for this session.
+    }
+  }
+
+  function save() {
+    advanceStats();
+    try {
+      window.localStorage.setItem(CONFIG.storageKey, JSON.stringify({
+        savedAt: Date.now(),
+        fish: fish.map(function (f) {
+          return { name: f.name, full: f.full, happy: f.happy, eaten: f.eaten };
+        })
+      }));
+    } catch (e) {
+      // Storage may be unavailable or full.
+    }
+  }
+
+  // ---- HUD ----------------------------------------------------------------
+  const panels = Array.prototype.map.call(document.querySelectorAll('.stats'), function (panel) {
+    return {
+      name: panel.querySelector('.name'),
+      full: panel.querySelectorAll('.bar')[0],
+      happy: panel.querySelectorAll('.bar')[1]
+    };
+  });
+
+  function drawBar(el, value, label) {
+    const n = clamp(Math.round(value / 100 * 8), 0, 8);
+    if (el.getAttribute('data-n') !== String(n)) {
+      el.textContent = '';
+      const filled = document.createElement('span');
+      filled.textContent = '|'.repeat(n);
+      const empty = document.createElement('span');
+      empty.className = 'empty';
+      empty.textContent = '.'.repeat(8 - n);
+      el.appendChild(filled);
+      el.appendChild(empty);
+      el.setAttribute('data-n', String(n));
+    }
+    el.setAttribute('aria-valuenow', String(Math.round(value)));
+    el.setAttribute('aria-label', label);
+    el.title = Math.round(value) + '%';
+  }
+
+  function updateHUD() {
+    fish.forEach(function (f, i) {
+      const p = panels[i];
+      if (p.name.textContent !== f.name) p.name.textContent = f.name;
+      p.name.setAttribute('aria-label', 'Rename ' + f.name);
+      drawBar(p.full, f.full, f.name + ' fullness');
+      drawBar(p.happy, f.happy, f.name + ' happiness');
+    });
+  }
+
+  // ---- Layout -------------------------------------------------------------
+  function setFont(size) { ctx.font = size + 'px ' + FONT; }
+
+  function resize() {
+    const rect = tank.getBoundingClientRect();
+    const newW = Math.max(1, Math.round(rect.width));
+    const newH = Math.max(1, Math.round(rect.height));
+    const first = W === 0;
+    const sx = first ? 1 : newW / W;
+    const sy = first ? 1 : newH / H;
+
+    // Keep relative positions when the phone rotates.
+    [fish, foods, bubbles, effects].forEach(function (list) {
+      list.forEach(function (o) {
+        o.x *= sx; o.y *= sy;
+        if (typeof o.tx === 'number') { o.tx *= sx; o.ty *= sy; }
+      });
+    });
+
+    W = newW; H = newH;
+    dpr = Math.min(window.devicePixelRatio || 1, 3);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Geometric mean keeps character sizes similar in portrait and landscape.
+    S = Math.round(clamp(Math.sqrt(W * H) / 24, 13, 34));
+    fishSize = Math.round(S * 1.4);
+    setFont(fishSize);
+    fishW = ctx.measureText('><(((o>').width;
+    if (fishW > W * 0.32) {
+      fishSize = Math.floor(fishSize * W * 0.32 / fishW);
+      setFont(fishSize);
+      fishW = ctx.measureText('><(((o>').width;
+    }
+    bounds = {
+      left: S + fishW / 2,
+      right: W - S - fishW / 2,
+      top: S * 3.1,
+      bottom: H - S * 1.25
+    };
+
+    if (first) {
+      fish[0].x = W * 0.28; fish[0].y = H * 0.40;
+      fish[1].x = W * 0.72; fish[1].y = H * 0.62;
+      fish.forEach(function (f) {
+        if (isNight()) startSleep(f);
+        else wander(f, false);
+        f.timer = rand(2, 4);
+      });
+      for (let i = 0; i < 7; i++) {
+        addBubble(rand(S * 2, W - S * 2), rand(S * 2, H - S * 2));
+      }
+    } else {
+      fish.forEach(function (f) {
+        f.x = clamp(f.x, bounds.left, bounds.right);
+        f.y = clamp(f.y, bounds.top, bounds.bottom);
+        f.tx = clamp(f.tx, bounds.left, bounds.right);
+        f.ty = clamp(f.ty, bounds.top, bounds.bottom);
+      });
+      foods.forEach(function (p) {
+        p.x = clamp(p.x, S * 1.3, W - S * 1.3);
+        p.y = clamp(p.y, S, floorY());
+      });
+    }
+    render();
+  }
+
+  function floorY() { return H - S * 1.3; }
+
+  // ---- Behavior state machine ---------------------------------------------
+  // States: wander, play, social, sleep, seek, back.
+  function mouth(f) {
+    return { x: f.x + f.dir * fishW * 0.46, y: drawY(f) };
+  }
+  function drawY(f) {
+    const amount = f.state === 'sleep' ? 1.5 : S * 0.13;
+    return f.y + Math.sin(elapsed * (f.full < 25 ? 1.1 : 2) + f.phase) * amount;
+  }
+  function energy(f) { return f.full < 25 ? 0.42 : 1; }
+
+  function target(f, x, y) {
+    f.tx = clamp(x, bounds.left, bounds.right);
+    f.ty = clamp(y, bounds.top, bounds.bottom);
+  }
+  function setState(f, state, duration) {
+    f.state = state;
+    f.timer = duration;
+    f.asleep = false;
+  }
+  function wander(f, continueAway) {
+    setState(f, 'wander', rand(4, 7));
+    if (continueAway) {
+      target(f, f.x + f.dir * rand(W * 0.15, W * 0.3), rand(bounds.top, H * 0.75));
+    } else {
+      target(f, rand(bounds.left, bounds.right), rand(bounds.top, Math.max(bounds.top, H * 0.76)));
+    }
+  }
+  function startSleep(f) {
+    setState(f, 'sleep', isNight() ? rand(30, 55) : rand(9, 16));
+    // Rest near the bottom without covering the fish with corner seaweed.
+    if (W >= H * 1.5) {
+      target(f, W * (f.id === 0 ? 0.36 : 0.64), bounds.bottom - S * rand(0.5, 1.0));
+    } else {
+      target(f, W * (f.id === 0 ? 0.32 : 0.68), H - S * 6.0 - (f.id === 0 ? fishSize * 0.3 : 0));
+    }
+  }
+  function available(f) {
+    return f.state !== 'seek' && f.state !== 'sleep';
+  }
+
+  function chooseNext(f) {
+    const other = fish[1 - f.id];
+    const night = isNight();
+    const r = Math.random();
+    const sleepChance = night ? 0.72 : (f.full < 25 ? 0.30 : 0.10);
+
+    if (r < sleepChance) {
+      startSleep(f);
+    } else if (r < sleepChance + 0.30 && available(other) && other.state !== 'play'
+               && f.full >= 25 && other.full >= 25 && f.state !== 'play') {
+      // Start a game of chase together.
+      setState(f, 'play', rand(5, 8));
+      setState(other, 'play', f.timer);
+      f.leader = true;
+      other.leader = false;
+      f.bubbleTimer = 0.4;
+      other.bubbleTimer = 1.2;
+      target(f, rand(bounds.left, bounds.right), rand(bounds.top, H * 0.72));
+      f.dartTimer = 1.4;
+    } else if (r < sleepChance + 0.48 && other.state !== 'sleep') {
+      setState(f, 'social', rand(4, 6));
+    } else {
+      wander(f, false);
+    }
+  }
+
+  function move(f, x, y, speed, dt) {
+    const dx = x - f.x, dy = y - f.y;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    const slowed = speed * Math.min(1, d / Math.max(12, S * 1.4));
+    const desiredX = d > 0.001 ? dx / d * slowed : 0;
+    const desiredY = d > 0.001 ? dy / d * slowed : 0;
+    const k = 1 - Math.exp(-3.2 * dt);
+    f.vx += (desiredX - f.vx) * k;
+    f.vy += (desiredY - f.vy) * k;
+    f.x = clamp(f.x + f.vx * dt, bounds.left, bounds.right);
+    f.y = clamp(f.y + f.vy * dt, bounds.top, bounds.bottom);
+
+    const threshold = Math.max(8, S * 0.45);
+    if ((f.vx > threshold && f.dir < 0) || (f.vx < -threshold && f.dir > 0)) {
+      f.dir = f.vx > 0 ? 1 : -1;
+      f.turn = 0;
+    }
+    f.turn = Math.min(1, f.turn + dt * 5);
+  }
+
+  function updateFish(f, dt) {
+    const other = fish[1 - f.id];
+    const base = Math.max(38, Math.min(W, H) * 0.15);
+    const seekSpeed = Math.max(105, Math.max(W, H) / 4.2);
+    f.timer -= dt;
+    f.chew = Math.max(0, f.chew - dt);
+
+    if (f.state === 'seek') {
+      if (!f.food || foods.indexOf(f.food) === -1) {
+        f.food = null;
+        assignQueued(f);
+      }
+      if (f.state === 'seek' && f.food) {
+        const p = f.food;
+        if (p.notice > 0) {
+          p.notice -= dt;
+          move(f, f.x + f.vx * 0.1, f.y + f.vy * 0.1, base * 0.3, dt);
+          return;
+        }
+        if (f.chew > 0) {
+          move(f, f.x, f.y, base * 0.2, dt);
+          return;
+        }
+        // Aim the center at the pellet: the mouth reaches it first.
+        // If directly above/below, keep the current facing direction.
+        move(f, clamp(p.x, bounds.left, bounds.right),
+          clamp(p.y, bounds.top, bounds.bottom), seekSpeed * energy(f), dt);
+
+        const m = mouth(f);
+        const dx = p.x - f.x;
+        // Allow a fish at the edge to face outward toward a nearby pellet.
+        if ((f.x <= bounds.left + 1 && dx < 0) || (f.x >= bounds.right - 1 && dx > 0)) {
+          f.dir = dx < 0 ? -1 : 1;
+        }
+        const nearMouth = dist(m.x, m.y, p.x, p.y) < fishSize * 0.65;
+        const nearBody = Math.abs(dx) < fishW * 0.48 && Math.abs(drawY(f) - p.y) < fishSize * 0.48;
+        const stuckNearEdge = dist(f.x, f.y, clamp(p.x, bounds.left, bounds.right),
+          clamp(p.y, bounds.top, bounds.bottom)) < 5 && Math.abs(p.y - f.y) < fishSize;
+        if (nearMouth || nearBody || stuckNearEdge) eat(f, p);
+        return;
+      }
+    }
+
+    if (f.state === 'sleep') {
+      const drifting = f.asleep;
+      if (!drifting) {
+        move(f, f.tx, f.ty, base * 0.65 * energy(f), dt);
+        if (dist(f.x, f.y, f.tx, f.ty) < S) f.asleep = true;
+      } else {
+        f.vx *= Math.exp(-dt * 2);
+        f.vy *= Math.exp(-dt * 2);
+        f.x = clamp(f.x + Math.sin(elapsed * 0.4 + f.phase) * 3 * dt, bounds.left, bounds.right);
+      }
+      if (f.timer <= 0 && (f.asleep || f.timer < -15)) wander(f, false);
+      // Wake up gently in the morning.
+      if (!isNight() && f.timer > 16) f.timer = rand(2, 8);
+      return;
+    }
+
+    if (f.timer <= 0) {
+      if (f.state === 'play' && other.state === 'play') wander(other, false);
+      chooseNext(f);
+    }
+
+    if (f.state === 'play') {
+      f.bubbleTimer -= dt;
+      if (f.bubbleTimer <= 0) {
+        const m = mouth(f);
+        addBubble(m.x, m.y - fishSize * 0.25);
+        f.bubbleTimer = rand(0.5, 1.3);
+      }
+      if (f.leader) {
+        f.dartTimer -= dt;
+        if (f.dartTimer <= 0 || dist(f.x, f.y, f.tx, f.ty) < S) {
+          target(f, rand(bounds.left, bounds.right), rand(bounds.top, H * 0.72));
+          f.dartTimer = rand(1, 2.2);
+        }
+        move(f, f.tx, f.ty, base * 1.8 * energy(f), dt);
+      } else if (other.state === 'play') {
+        move(f,
+          clamp(other.x - other.dir * fishW * 1.05, bounds.left, bounds.right),
+          clamp(other.y + (other.y < H / 2 ? 1 : -1) * fishSize * 2, bounds.top, bounds.bottom),
+          base * 1.9 * energy(f), dt);
+      } else {
+        wander(f, false);
+      }
+    } else if (f.state === 'social') {
+      move(f,
+        clamp(other.x - other.dir * fishW * 0.6, bounds.left, bounds.right),
+        clamp(other.y + (other.y < H / 2 ? 1 : -1) * fishSize * 2.2, bounds.top, bounds.bottom),
+        base * 1.1 * energy(f), dt);
+    } else if (f.state === 'wander' || f.state === 'back') {
+      if (dist(f.x, f.y, f.tx, f.ty) < S * 0.8) {
+        // Slow down briefly, then pick another destination.
+        move(f, f.tx, f.ty, base * 0.3, dt);
+        if (f.timer > 1 && Math.random() < dt * 1.5) wander(f, false);
+      } else {
+        move(f, f.tx, f.ty, base * energy(f), dt);
+      }
+    }
+  }
+
+  // Gently separate overlapping fish while letting a feeding fish keep its course.
+  function separateFish(dt) {
+    const a = fish[0], b = fish[1];
+    const dy = b.y - a.y;
+    const minY = fishSize * 2.0;
+    if (Math.abs(b.x - a.x) >= fishW * 1.05 || Math.abs(dy) >= minY) return;
+
+    const direction = dy >= 0 ? 1 : -1;
+    let wa = 0.5, wb = 0.5;
+    if (a.state === 'seek' && b.state !== 'seek') { wa = 0; wb = 1; }
+    else if (b.state === 'seek' && a.state !== 'seek') { wa = 1; wb = 0; }
+
+    // If a fish is against the top or bottom, the other fish moves instead.
+    const aEdge = direction > 0 ? a.y <= bounds.top + 1 : a.y >= bounds.bottom - 1;
+    const bEdge = direction > 0 ? b.y >= bounds.bottom - 1 : b.y <= bounds.top + 1;
+    if (aEdge && !bEdge) { wa = 0; wb = 1; }
+    else if (bEdge && !aEdge) { wa = 1; wb = 0; }
+
+    const overlap = minY - Math.abs(dy);
+    const step = Math.min(overlap, Math.max(S * 2.5, overlap * 4) * dt);
+    a.y = clamp(a.y - direction * step * wa, bounds.top, bounds.bottom);
+    b.y = clamp(b.y + direction * step * wb, bounds.top, bounds.bottom);
+  }
+
+  // ---- Food ---------------------------------------------------------------
+  function isFull(f) {
+    // Stats decay continuously, even just after a fish reaches 100.
+    return f.full >= 99;
+  }
+  function queued(f) {
+    return foods.filter(function (p) { return p.owner === f.id; });
+  }
+
+  function assignQueued(f) {
+    const list = queued(f);
+    if (list.length && !isFull(f)) {
+      f.food = list[0];
+      setState(f, 'seek', 0);
+    } else {
+      list.forEach(function (p) { p.owner = -1; p.ignored = true; });
+      f.food = null;
+      wander(f, true);
+    }
+  }
+
+  function dropFood(x, y) {
+    advanceStats();
+    // Keep pellets inside the water, where the fish can reach them.
+    const p = {
+      id: nextId++,
+      x: clamp(x, S * 1.4, W - S * 1.4),
+      y: clamp(y, S * 1.2, floorY()),
+      owner: -1, notice: 0.3, age: 0, settled: 0,
+      ignored: false, phase: rand(0, 6.28)
+    };
+    if (foods.length >= CONFIG.maxFood) {
+      // Discard the oldest pellet so rapid tapping cannot grow the scene forever.
+      const old = foods.shift();
+      fish.forEach(function (f) {
+        if (f.food === old) { f.food = null; assignQueued(f); }
+      });
+    }
+
+    // The closest fish wins. Only a completely full fish declines more food.
+    const order = fish.slice().sort(function (a, b) {
+      return dist(a.x, a.y, p.x, p.y) - dist(b.x, b.y, p.x, p.y);
+    });
+    let winner = order[0];
+    if (isFull(winner)) winner = order[1];
+
+    foods.push(p);
+    if (isFull(winner) || queued(winner).length >= 2) {
+      p.ignored = true;
+      return;
+    }
+    p.owner = winner.id;
+
+    const loser = fish[1 - winner.id];
+    if (winner.state !== 'seek') {
+      if (winner.state === 'play' && loser.state === 'play') wander(loser, false);
+      winner.food = p;
+      setState(winner, 'seek', 0);
+    }
+
+    // The other fish gives the winner room, unless it is already feeding or asleep.
+    if (loser.state !== 'seek' && loser.state !== 'sleep') {
+      const away = loser.x < p.x ? -1 : loser.x > p.x ? 1 : -winner.dir;
+      setState(loser, 'back', rand(2.5, 4));
+      let tx = loser.x + away * Math.max(fishW, W * 0.22);
+      // Near a wall, swim back toward the middle but stay away vertically.
+      let ty = loser.y + (loser.y < p.y ? -1 : 1) * H * 0.10;
+      if (tx < bounds.left || tx > bounds.right) {
+        tx = clamp(tx, bounds.left, bounds.right);
+        if (Math.abs(tx - loser.x) < fishW * 0.3) {
+          ty = p.y < H / 2 ? H * 0.78 : H * 0.23;
+        }
+      }
+      target(loser, tx, ty);
+    }
+  }
+
+  function eat(f, p) {
+    const index = foods.indexOf(p);
+    if (index === -1) return;
+    foods.splice(index, 1);
+    advanceStats();
+
+    const overfed = f.full + CONFIG.foodFullness > 100;
+    f.full = clamp(f.full + CONFIG.foodFullness, 0, 100);
+    f.happy = clamp(f.happy + (overfed ? -CONFIG.overfeedHappiness : CONFIG.foodHappiness), 0, 100);
+    f.eaten += 1;
+    f.chew = 0.35;
+    f.food = null;
+
+    effects.push({
+      x: f.x, y: drawY(f) - fishSize * 0.6,
+      text: overfed ? 'too full!' : '<3',
+      color: overfed ? CONFIG.colors.food : CONFIG.colors.fish[f.id],
+      life: 1.5
+    });
+    const m = mouth(f);
+    addBubble(m.x, m.y);
+    assignQueued(f);
+
+    if (isFull(f)) {
+      // Offer any abandoned pellets to the other fish if it still has room.
+      const other = fish[1 - f.id];
+      foods.forEach(function (left) {
+        if (left.ignored && left.owner === -1 && !isFull(other) && queued(other).length < 2) {
+          left.owner = other.id;
+          left.ignored = false;
+          left.notice = 0.2;
+        }
+      });
+      if (other.state !== 'seek' && queued(other).length) assignQueued(other);
+    }
+    save();
+    updateHUD();
+  }
+
+  // ---- Particles and simulation -------------------------------------------
+  function addBubble(x, y) {
+    if (bubbles.length >= 36) bubbles.shift();
+    bubbles.push({
+      x: clamp(x, S * 1.3, W - S * 1.3), y: y,
+      speed: rand(16, 32), phase: rand(0, 6.28),
+      size: rand(0.55, 0.85)
+    });
+  }
+
+  function update(dt) {
+    elapsed += dt;
+    advanceStats();
+
+    foods = foods.filter(function (p) {
+      p.age += dt;
+      if (p.y < floorY()) {
+        p.y = Math.min(floorY(), p.y + Math.max(16, H / 23) * dt);
+        p.x = clamp(p.x + Math.sin(elapsed * 1.7 + p.phase) * 4 * dt, S * 1.4, W - S * 1.4);
+      } else {
+        p.settled += dt;
+      }
+      return p.settled < CONFIG.settledLifetime && p.age < 60;
+    });
+
+    fish.forEach(function (f) { updateFish(f, dt); });
+    separateFish(dt);
+
+    bubbleClock += dt;
+    if (bubbleClock > 1.3) {
+      bubbleClock = 0;
+      if (bubbles.length < 14) {
+        const left = Math.random() < 0.5;
+        addBubble(left ? W * rand(0.12, 0.3) : W * rand(0.7, 0.88), floorY());
+      }
+    }
+    bubbles = bubbles.filter(function (b) {
+      b.y -= b.speed * (S / 18) * dt;
+      b.x += Math.sin(elapsed * 1.3 + b.phase) * 6 * dt;
+      return b.y > S * 1.3;
+    });
+    effects = effects.filter(function (e) {
+      e.life -= dt;
+      e.y -= 14 * dt;
+      return e.life > 0;
+    });
+
+    hudClock += dt;
+    saveClock += dt;
+    if (hudClock >= 0.25) { hudClock = 0; updateHUD(); }
+    if (saveClock >= 5) { saveClock = 0; save(); }
+  }
+
+  // ---- Drawing ------------------------------------------------------------
+  function text(str, x, y, color, size, align) {
+    ctx.fillStyle = color;
+    setFont(size || S);
+    ctx.textAlign = align || 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(str, x, y);
+  }
+
+  function drawBorder() {
+    const size = Math.max(12, Math.round(S * 0.9));
+    const inset = size * 0.55;
+    const l = inset, r = W - inset, t = inset, b = H - inset;
+    const c = CONFIG.colors.cyan;
+    const cols = Math.max(1, Math.round((r - l) / (size * 1.05)));
+    const rows = Math.max(1, Math.round((b - t) / (size * 1.35)));
+    for (let i = 1; i < cols; i++) {
+      const x = l + (r - l) * i / cols;
+      text('-', x, t, c, size);
+      text('-', x, b, c, size);
+    }
+    for (let i = 1; i < rows; i++) {
+      const y = t + (b - t) * i / rows;
+      text('|', l, y, c, size);
+      text('|', r, y, c, size);
+    }
+    text('+', l, t, c, size);
+    text('+', r, t, c, size);
+    text('+', l, b, c, size);
+    text('+', r, b, c, size);
+  }
+
+  function drawSeaweed(right) {
+    const ch = right ? '}' : '{';
+    const cx = right ? W - S * 3.5 : S * 3.5;
+    const size = Math.round(S * 1.55);
+    const rowH = S * 1.65;
+    const bottom = H - S * 1.65;
+    // Each row is listed from bottom to top; higher leaves sway more.
+    const rows = [[-1, 0, 1], [-1.45, 1.45], [0]];
+    rows.forEach(function (row, i) {
+      const sway = Math.sin(elapsed * 1.25 + (right ? 1.8 : 0)) * S * 0.16 * i;
+      row.forEach(function (offset) {
+        text(ch, cx + offset * S * 0.85 + sway, bottom - i * rowH, CONFIG.colors.green, size);
+      });
+    });
+  }
+
+  function render() {
+    if (!W || !H) return;
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+    drawBorder();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(S * 0.8, S * 0.8, Math.max(0, W - S * 1.6), Math.max(0, H - S * 1.6));
+    ctx.clip();
+
+    drawSeaweed(false);
+    drawSeaweed(true);
+
+    bubbles.forEach(function (b) {
+      text('o', b.x, b.y, CONFIG.colors.blue, Math.max(9, Math.round(S * b.size)));
+    });
+
+    foods.forEach(function (p) {
+      const fade = p.settled > CONFIG.settledLifetime - 3
+        ? clamp((CONFIG.settledLifetime - p.settled) / 3, 0, 1) : 1;
+      ctx.globalAlpha = fade;
+      text('*', p.x, p.y + S * 0.28, CONFIG.colors.food, Math.round(S * 1.05));
+      ctx.globalAlpha = 1;
+    });
+
+    fish.forEach(function (f) {
+      const y = drawY(f);
+      const color = CONFIG.colors.fish[f.id];
+      let sprite = f.dir > 0 ? '><(((o>' : '<o)))><';
+      if (f.state === 'sleep' && f.asleep) sprite = sprite.replace('o', '-');
+
+      ctx.save();
+      ctx.translate(f.x, y);
+      // A quick horizontal squash makes direction changes feel like turning.
+      ctx.scale(0.35 + 0.65 * f.turn, 1);
+      text(sprite, 0, 0, color, fishSize);
+      ctx.restore();
+
+      const labelSize = Math.max(10, Math.round(S * 0.65));
+      setFont(labelSize);
+      const halfLabel = ctx.measureText(f.name).width / 2;
+      const labelX = clamp(f.x, S + halfLabel, W - S - halfLabel);
+      const labelY = y - fishSize * 0.48 - labelSize * 0.7;
+      text(f.name, labelX, labelY, color, labelSize);
+
+      if (f.state === 'sleep' && f.asleep) {
+        const zx = clamp(f.x + f.dir * fishW * 0.3, S * 2, W - S * 2);
+        text(Math.floor(elapsed * 1.2) % 2 ? 'z Z' : 'z z',
+          zx, labelY - labelSize * 1.15, '#8aa9d6', Math.round(S * 0.8));
+      }
+    });
+
+    effects.forEach(function (e) {
+      ctx.globalAlpha = clamp(e.life, 0, 1);
+      const size = Math.max(11, Math.round(S * 0.75));
+      setFont(size);
+      const half = ctx.measureText(e.text).width / 2;
+      // Show feeding feedback below the fish so it doesn't cover its name.
+      text(e.text, clamp(e.x, S + half, W - S - half), e.y + fishSize * 1.5, e.color, size);
+      ctx.globalAlpha = 1;
+    });
+    ctx.restore();
+  }
+
+  // ---- Touch, mouse and renaming ------------------------------------------
+  let lastTouch = -1000;
+  function dropAt(clientX, clientY) {
+    if (modal.classList.contains('open')) return;
+    const rect = canvas.getBoundingClientRect();
+    dropFood((clientX - rect.left) * W / rect.width, (clientY - rect.top) * H / rect.height);
+  }
+
+  canvas.addEventListener('touchstart', function (e) {
+    e.preventDefault();
+    lastTouch = Date.now();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      dropAt(e.changedTouches[i].clientX, e.changedTouches[i].clientY);
+    }
+  }, { passive: false });
+  canvas.addEventListener('touchend', function (e) {
+    e.preventDefault(); // Suppress the compatibility mouse click after a touch.
+    lastTouch = Date.now();
+  }, { passive: false });
+  canvas.addEventListener('click', function (e) {
+    if (Date.now() - lastTouch < 800) return;
+    dropAt(e.clientX, e.clientY);
+  });
+  document.addEventListener('touchmove', function (e) {
+    if (e.cancelable) e.preventDefault();
+  }, { passive: false });
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); }, { passive: false });
+  document.addEventListener('dblclick', function (e) { e.preventDefault(); }, { passive: false });
+
+  let previousFocus = null;
+  const inputs = [document.getElementById('name0'), document.getElementById('name1')];
+  function openRename(index) {
+    previousFocus = document.activeElement;
+    inputs.forEach(function (input, i) { input.value = fish[i].name; });
+    modal.classList.add('open');
+    inputs[index].focus();
+    inputs[index].select();
+  }
+  function closeRename() {
+    modal.classList.remove('open');
+    inputs.forEach(function (input) { input.blur(); });
+    if (previousFocus && previousFocus.focus) previousFocus.focus();
+    resize();
+  }
+  document.getElementById('rename').addEventListener('click', function () { openRename(0); });
+  panels.forEach(function (p, i) {
+    p.name.addEventListener('click', function () { openRename(i); });
+  });
+  document.getElementById('cancel').addEventListener('click', closeRename);
+  document.getElementById('form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    fish.forEach(function (f, i) { f.name = cleanName(inputs[i].value, i); });
+    save();
+    updateHUD();
+    closeRename();
+  });
+  modal.addEventListener('click', function (e) {
+    if (e.target === modal) closeRename();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (!modal.classList.contains('open')) return;
+    if (e.key === 'Escape' || e.key === 'Esc') closeRename();
+    if (e.key === 'Tab') {
+      const focusable = [inputs[0], inputs[1], document.getElementById('cancel'), document.getElementById('save')];
+      const i = focusable.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) {
+        e.preventDefault(); focusable[focusable.length - 1].focus();
+      } else if (!e.shiftKey && (i === focusable.length - 1 || i === -1)) {
+        e.preventDefault(); focusable[0].focus();
+      }
+    }
+  });
+
+  // ---- Lifecycle ----------------------------------------------------------
+  function frame(now) {
+    const dt = lastFrame ? Math.min(0.05, Math.max(0, (now - lastFrame) / 1000)) : 0;
+    lastFrame = now;
+    if (!document.hidden) {
+      update(dt);
+      render();
+    }
+    window.requestAnimationFrame(frame);
+  }
+
+  load();
+  advanceStats();
+  updateHUD();
+  resize();
+
+  let resizeTimer = null;
+  function scheduleResize() {
+    resize();
+    clearTimeout(resizeTimer);
+    // iOS may report the final dimensions slightly after an orientation change.
+    resizeTimer = setTimeout(resize, 250);
+  }
+  window.addEventListener('resize', scheduleResize);
+  window.addEventListener('orientationchange', scheduleResize);
+
+  document.addEventListener('visibilitychange', function () {
+    advanceStats();
+    lastFrame = 0;
+    updateHUD();
+    save();
+  });
+  window.addEventListener('pagehide', save);
+  window.addEventListener('pageshow', function () {
+    advanceStats();
+    lastFrame = 0;
+    updateHUD();
+    resize();
+  });
+
+  save();
+  window.requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
