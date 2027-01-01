@@ -51,17 +51,25 @@
       touch-action: manipulation;
     }
     #settings, #clean {
-      position: absolute; top: -8px; right: -4px; z-index: 2;
+      position: absolute; top: 0; right: 0; z-index: 2;
       pointer-events: auto;
       display: flex; align-items: center; justify-content: center;
-      width: 44px; height: 44px; color: #55d6e8;
+      width: 16px; height: 18px; color: #55d6e8;
     }
-    #clean { right: 40px; }
-    #settings svg, #clean svg { display: block; width: 22px; height: 22px; }
-    header.separate-controls #water-line { min-height: 38px; }
+    #clean { right: 16px; }
+    #settings svg, #clean svg { display: block; width: 16px; height: 16px; }
+    /* Enlarge invisible tap areas outward, keeping the visible icons together. */
+    #settings::after, #clean::after {
+      content: ''; position: absolute; top: -18px; height: 40px;
+      width: 40px;
+    }
+    #clean::after { right: 0; }
+    #settings::after { left: 0; }
+
     #water-line {
       grid-column: 1 / -1;
-      display: flex; min-width: 0; white-space: nowrap;
+      display: flex; align-items: center; min-width: 0; white-space: nowrap;
+      min-height: 18px; padding-right: 38px;
     }
     #water-line .bar { color: #55d6e8; }
     #water-line .bar .empty { color: #285f68; }
@@ -149,7 +157,6 @@
         grid-template-rows: none;
         gap: 3px 14px; padding: 0; font-size: 12px;
       }
-      #settings { top: -8px; right: -4px; }
     }
 
     @media (orientation: landscape) and (max-height: 500px) {
@@ -796,18 +803,6 @@
   function hudFits(hud) {
     const sections = Array.prototype.slice.call(hud.querySelectorAll('.stats'));
     sections.unshift(document.getElementById('water-line'));
-    const gear = document.getElementById('settings').getBoundingClientRect();
-    const cleaner = document.getElementById('clean').getBoundingClientRect();
-    // Only reserve room for the controls on rows that sit beside them.
-    sections.forEach(function (section) {
-      const sr = section.getBoundingClientRect();
-      let padding = 0;
-      if (sr.top < Math.max(gear.bottom, cleaner.bottom) && sr.bottom > Math.min(gear.top, cleaner.top)) {
-        padding = Math.ceil(Math.max(0, sr.right - cleaner.left));
-      }
-      const value = padding ? padding + 'px' : '0px';
-      if (section.style.paddingRight !== value) section.style.paddingRight = value;
-    });
     for (let i = 0; i < sections.length; i++) {
       const section = sections[i];
       const sr = section.getBoundingClientRect();
@@ -830,7 +825,6 @@
     const base = parseFloat(window.getComputedStyle(hud).fontSize);
     const landscape = window.matchMedia('(orientation: landscape)').matches;
     hud.classList.remove('dense');
-    hud.classList.remove('separate-controls');
     hud.style.gridTemplateRows = 'none';
 
     function attempt(cols, minimum, lengths) {
@@ -840,6 +834,9 @@
         updateHUD();
         for (let size = base; size >= minimum; size -= 0.5) {
           hud.style.fontSize = size + 'px';
+          const waterHeight = document.getElementById('water-line').getBoundingClientRect().height + 'px';
+          document.getElementById('clean').style.height = waterHeight;
+          document.getElementById('settings').style.height = waterHeight;
           if (hudFits(hud)) return true;
         }
       }
@@ -848,10 +845,6 @@
 
     if (landscape && fish.length > 1) {
       if (attempt(2, 9, [6, 5, 4])) return;
-      // Give narrow landscape columns the full width by placing fish below the controls.
-      hud.classList.add('separate-controls');
-      if (attempt(2, 8, [6, 5, 4])) return;
-      hud.classList.remove('separate-controls');
       // Very narrow landscape screens: stacked rows are easier to read.
       if (W < 600 && attempt(1, 9, [6, 5, 4])) return;
       attempt(2, 5, [4, 3]);
@@ -904,12 +897,12 @@
       setFont(fishSize);
       fishW = ctx.measureText('><(((o>').width;
     }
-    // Place the HUD just inside the drawn border and keep swimming fish below it.
+    // Place the top row and controls close to the inside corners of the tank.
     const hud = document.querySelector('header');
-    const inset = Math.round(Math.max(12, S * 0.9) * 1.35);
+    const inset = Math.round(Math.max(12, S * 0.9) * 1.1);
     hud.style.top = inset + 'px';
     hud.style.left = inset + 'px';
-    hud.style.right = Math.max(14, inset - 8) + 'px';
+    hud.style.right = inset + 'px';
     fitHUD(hud);
     hudBottom = inset + hud.offsetHeight;
 
