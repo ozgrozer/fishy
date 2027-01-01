@@ -267,11 +267,23 @@
   const NAME_POOL = ['Leo', 'Mia', 'Noah', 'Emma', 'Sam', 'Lucy', 'Ben', 'Zoe'];
   function defaultName(index) { return NAME_POOL[index % NAME_POOL.length]; }
   function defaultColor(index) { return CONFIG.colors.fish[index % CONFIG.colors.fish.length]; }
+  // Guppy (Poecilia reticulata): born about 6-8 mm long; matures around 3 months
+  // and reaches roughly adult size (about 3-6 cm) by 3-6 months.
+  // Sources: Hepper, "How Long Does It Take For Baby Guppies to Grow?";
+  // Classic Guppy, "Guppy Growth Timeline". Use a von Bertalanffy growth curve.
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const GROWTH = { birthMm: 6, maxMm: 55, k: 0.02 };
+
+  function lengthAt(days) {
+    return GROWTH.maxMm - (GROWTH.maxMm - GROWTH.birthMm) * Math.exp(-GROWTH.k * Math.max(0, days));
+  }
+
   function makeFish(index, id) {
     if (typeof id !== 'number') id = nextFishId;
     nextFishId = Math.max(nextFishId, id + 1);
     return {
       id: id, name: defaultName(index), color: defaultColor(index),
+      birthAt: Date.now(), growthDays: 0, sizeMm: GROWTH.birthMm,
       full: index === 0 ? 65 : 72,
       happy: index === 0 ? 75 : 78, eaten: 0,
       x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0,
@@ -293,6 +305,17 @@
       - hungryHours * CONFIG.hungryHappinessPerHour, 0, 100);
   }
 
+  function growFish(f, start, end) {
+    const days = Math.max(0, end - Math.max(start, f.birthAt)) / DAY_MS;
+    if (days <= 0) return;
+    // Good care speeds growth slightly; prolonged hunger slows it slightly.
+    let factor = 1;
+    if (f.full < 15) factor = 0.9;
+    else if (f.full >= 50 && f.happy >= 50) factor = 1.1;
+    f.growthDays += days * factor;
+    f.sizeMm = lengthAt(f.growthDays);
+  }
+
   // Apply real elapsed time, splitting a closed period at local 07:00 and 22:00.
   function advanceStats() {
     const now = Date.now();
@@ -300,7 +323,11 @@
     lastStats = now;
     if (now <= start) return;
     // Stats reach zero well before a week, so older time doesn't need processing.
-    if (now - start > 7 * 24 * 3600000) start = now - 7 * 24 * 3600000;
+    if (now - start > 7 * 24 * 3600000) {
+      const cutoff = now - 7 * 24 * 3600000;
+      fish.forEach(function (f) { growFish(f, start, cutoff); });
+      start = cutoff;
+    }
 
     const shortStep = now - start <= 10000;
     while (start < now) {
@@ -319,6 +346,7 @@
       }
       const hours = (end - start) / 3600000;
       fish.forEach(function (f) {
+        growFish(f, start, end);
         let sleeping = night;
         if (shortStep && startupComplete) {
           sleeping = (f.state === 'sleep' && f.asleep) || f.state === 'rest';
@@ -471,6 +499,15 @@
       f.happy = validStat(saved.happy, f.happy);
       f.eaten = typeof saved.eaten === 'number' && isFinite(saved.eaten)
         ? Math.max(0, Math.floor(saved.eaten)) : 0;
+      if (typeof saved.birthAt === 'number' && isFinite(saved.birthAt) && saved.birthAt > 0) {
+        f.birthAt = saved.birthAt;
+        const chronologicalDays = Math.max(0, (data.savedAt - f.birthAt) / DAY_MS);
+        f.growthDays = typeof saved.growthDays === 'number' && isFinite(saved.growthDays) && saved.growthDays >= 0
+          ? saved.growthDays : chronologicalDays;
+        f.sizeMm = typeof saved.sizeMm === 'number' && isFinite(saved.sizeMm)
+          ? clamp(saved.sizeMm, GROWTH.birthMm, GROWTH.maxMm) : lengthAt(f.growthDays);
+      }
+      // Fish from saves made before aging was added start as fry now.
       restored.push(f);
     });
     fish.splice.apply(fish, [0, fish.length].concat(restored));
@@ -543,7 +580,7 @@
       version: 2,
       savedAt: Date.now(),
       fish: fish.map(function (f) {
-        return { id: f.id, name: f.name, color: f.color, full: f.full, happy: f.happy, eaten: f.eaten };
+        return { id: f.id, name: f.name, color: f.color, full: f.full, happy: f.happy, eaten: f.eaten, birthAt: f.birthAt, growthDays: f.growthDays, sizeMm: f.sizeMm };
       })
     };
     latestSnapshot = data;
