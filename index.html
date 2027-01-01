@@ -56,20 +56,20 @@
       display: flex; align-items: center; justify-content: center;
       width: 16px; height: 18px; color: #55d6e8;
     }
-    #clean { right: 16px; }
+    #clean { right: 24px; }
     #settings svg, #clean svg { display: block; width: 16px; height: 16px; }
     /* Enlarge invisible tap areas outward, keeping the visible icons together. */
     #settings::after, #clean::after {
       content: ''; position: absolute; top: -18px; height: 40px;
       width: 40px;
     }
-    #clean::after { right: 0; }
-    #settings::after { left: 0; }
+    #clean::after { right: -4px; }
+    #settings::after { left: -4px; width: 44px; }
 
     #water-line {
       grid-column: 1 / -1;
       display: flex; align-items: center; min-width: 0; white-space: nowrap;
-      min-height: 18px; padding-right: 38px;
+      min-height: 18px; padding-right: 46px;
     }
     header .label { color: #55d6e8; }
     .stats {
