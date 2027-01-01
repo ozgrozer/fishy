@@ -191,6 +191,7 @@
     fullnessPerHour: 20,       // 100 -> 0 in five hours
     happinessPerHour: 12,
     hungryHappinessPerHour: 10, // extra happiness loss while very hungry
+    sleepDecayFactor: 0.6,     // slower decay during sleep and daytime rests
     foodFullness: 12,
     foodHappiness: 4,
     overfeedHappiness: 5,
@@ -258,20 +259,50 @@
     };
   });
 
-  // Apply real elapsed time. The same calculation runs while open and on return.
+  function decayFish(f, hours) {
+    if (hours <= 0) return;
+    // Part of a long absence may occur after the fish becomes very hungry.
+    const untilHungry = Math.max(0, (f.full - 25) / CONFIG.fullnessPerHour);
+    const hungryHours = Math.max(0, hours - untilHungry);
+    f.full = clamp(f.full - hours * CONFIG.fullnessPerHour, 0, 100);
+    f.happy = clamp(f.happy - hours * CONFIG.happinessPerHour
+      - hungryHours * CONFIG.hungryHappinessPerHour, 0, 100);
+  }
+
+  // Apply real elapsed time, splitting a closed period at local 07:00 and 22:00.
   function advanceStats() {
     const now = Date.now();
-    const hours = Math.max(0, (now - lastStats) / 3600000);
+    let start = lastStats;
     lastStats = now;
-    if (hours <= 0) return;
-    fish.forEach(function (f) {
-      // Part of a long absence may occur after the fish becomes very hungry.
-      const untilHungry = Math.max(0, (f.full - 25) / CONFIG.fullnessPerHour);
-      const hungryHours = Math.max(0, hours - untilHungry);
-      f.full = clamp(f.full - hours * CONFIG.fullnessPerHour, 0, 100);
-      f.happy = clamp(f.happy - hours * CONFIG.happinessPerHour
-        - hungryHours * CONFIG.hungryHappinessPerHour, 0, 100);
-    });
+    if (now <= start) return;
+    // Stats reach zero well before a week, so older time doesn't need processing.
+    if (now - start > 7 * 24 * 3600000) start = now - 7 * 24 * 3600000;
+
+    const shortStep = now - start <= 10000;
+    while (start < now) {
+      const d = new Date(start);
+      const h = d.getHours();
+      const night = h >= 22 || h < 7;
+      let end = now;
+      if (!shortStep) {
+        const boundary = new Date(start);
+        boundary.setMinutes(0, 0, 0);
+        boundary.setHours(night ? 7 : 22);
+        if (h >= 22) boundary.setDate(boundary.getDate() + 1);
+        end = Math.min(now, boundary.getTime());
+        // Guard against unusual daylight-saving transitions.
+        if (end <= start) end = Math.min(now, start + 3600000);
+      }
+      const hours = (end - start) / 3600000;
+      fish.forEach(function (f) {
+        let sleeping = night;
+        if (shortStep && startupComplete) {
+          sleeping = (f.state === 'sleep' && f.asleep) || f.state === 'rest';
+        }
+        decayFish(f, hours * (sleeping ? CONFIG.sleepDecayFactor : 1));
+      });
+      start = end;
+    }
   }
 
   // localStorage is synchronous; IndexedDB keeps a second copy as a backup.
