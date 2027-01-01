@@ -318,14 +318,62 @@
       - hungryHours * CONFIG.hungryHappinessPerHour, 0, 100);
   }
 
-  function growFish(f, start, end) {
-    const days = Math.max(0, end - Math.max(start, f.birthAt)) / DAY_MS;
-    if (days <= 0) return;
-    // Good care speeds growth slightly; prolonged hunger slows it slightly.
-    let factor = 1;
-    if (f.full < 15) factor = 0.9;
-    else if (f.full >= 50 && f.happy >= 50) factor = 1.1;
-    f.growthDays += days * factor;
+  function growFish(f, start, end, decayFactor) {
+    const from = Math.max(start, f.birthAt);
+    const hours = Math.max(0, end - from) / 3600000;
+    if (hours <= 0) return;
+    const decay = typeof decayFactor === 'number' ? decayFactor : 0.85;
+
+    function condition(t) {
+      const h = t * decay;
+      const hungry = Math.max(0, h - Math.max(0, (f.full - 25) / CONFIG.fullnessPerHour));
+      return {
+        full: Math.max(0, f.full - h * CONFIG.fullnessPerHour),
+        happy: Math.max(0, f.happy - h * CONFIG.happinessPerHour
+          - hungry * CONFIG.hungryHappinessPerHour)
+      };
+    }
+
+    function factor(t) {
+      const c = condition(t);
+      if (c.full < 15) return 0.9;
+      if (c.full >= 50 && c.happy >= 50) return 1.1;
+      return 1;
+    }
+
+    // Stats only decrease between feedings. Find when well-cared and hungry phases end.
+    function transition(test) {
+      if (!test(0)) return 0;
+      let lo = 0, hi = Math.min(hours, 24);
+      while (test(hi) && hi < hours) hi = Math.min(hours, hi * 2);
+      if (test(hi)) return hours;
+      for (let i = 0; i < 30; i++) {
+        const mid = (lo + hi) / 2;
+        if (test(mid)) lo = mid; else hi = mid;
+      }
+      return (lo + hi) / 2;
+    }
+
+    let days;
+    const initial = factor(0);
+    if (hours <= 1 / 60 || decay === 0) {
+      days = hours * initial / 24;
+    } else {
+      // Split the interval at changes in care so a long absence uses the right rates.
+      let good = 0;
+      if (initial > 1) {
+        good = transition(function (t) { return factor(t) > 1; });
+      }
+      let hungry = hours;
+      if (initial < 1) hungry = 0;
+      else {
+        hungry = (f.full - 15) / (CONFIG.fullnessPerHour * decay);
+        hungry = clamp(hungry, 0, hours);
+      }
+      good = Math.min(good, hungry);
+      days = (good * 1.1 + (hungry - good) + (hours - hungry) * 0.9) / 24;
+    }
+    f.growthDays += days;
     f.sizeMm = lengthAt(f.growthDays);
   }
 
@@ -359,11 +407,11 @@
       }
       const hours = (end - start) / 3600000;
       fish.forEach(function (f) {
-        growFish(f, start, end);
         let sleeping = night;
         if (shortStep && startupComplete) {
           sleeping = (f.state === 'sleep' && f.asleep) || f.state === 'rest';
         }
+        growFish(f, start, end, sleeping ? CONFIG.sleepDecayFactor : 1);
         decayFish(f, hours * (sleeping ? CONFIG.sleepDecayFactor : 1));
       });
       start = end;
