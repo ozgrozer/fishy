@@ -207,15 +207,15 @@
    */
   const CONFIG = {
     storageKey: 'fishy.save.v1',
-    fullnessPerHour: 20,       // 100 -> 0 in five hours
+    fullnessPerHour: 3.5,      // slow enough for two meals a day
     happinessPerHour: 12,
     hungryHappinessPerHour: 10, // extra happiness loss while very hungry
     sleepDecayFactor: 0.6,     // slower decay during sleep and daytime rests
-    foodFullness: 12,
+    foodFullness: 20,
     foodHappiness: 4,
     overfeedHappiness: 5,
     maxFood: 14,
-    settledLifetime: 12,       // seconds on the bottom before food disappears
+    settledLifetime: 24 * 3600, // seconds before leftover food finishes rotting
     colors: {
       cyan: '#55d6e8', blue: '#398cff', green: '#7ee787',
       food: '#f3e6a2', fish: ['#ffad4d', '#ff7eb6', '#ffe66d', '#55d6e8',
@@ -386,6 +386,7 @@
     // Stats reach zero well before a week, so older time doesn't need processing.
     if (now - start > 7 * 24 * 3600000) {
       const cutoff = now - 7 * 24 * 3600000;
+      advanceWater(start, cutoff);
       fish.forEach(function (f) { growFish(f, start, cutoff); });
       start = cutoff;
     }
@@ -406,6 +407,7 @@
         if (end <= start) end = Math.min(now, start + 3600000);
       }
       const hours = (end - start) / 3600000;
+      advanceWater(start, end);
       fish.forEach(function (f) {
         let sleeping = night;
         if (shortStep && startupComplete) {
@@ -579,6 +581,29 @@
     if (typeof data.savedAt === 'number' && isFinite(data.savedAt)) {
       lastStats = Math.min(data.savedAt, Date.now());
     }
+    const hasWater = typeof data.water === 'number' && isFinite(data.water);
+    water = hasWater ? clamp(data.water, 0, 100) : 100;
+    // Older aquariums start with clean water at the moment they are migrated.
+    waterFrom = hasWater ? 0 : Date.now();
+    foods = [];
+    if (hasWater && Array.isArray(data.leftovers)) {
+      const now = Date.now();
+      data.leftovers.slice(-CONFIG.maxFood).forEach(function (saved, i) {
+        if (!saved || typeof saved.x !== 'number' || !isFinite(saved.x)
+            || typeof saved.y !== 'number' || !isFinite(saved.y)
+            || typeof saved.bornAt !== 'number' || !isFinite(saved.bornAt)) return;
+        if (now - saved.bornAt >= DAY_MS && saved.bornAt <= data.savedAt) return;
+        foods.push({
+          id: nextId++, bornAt: Math.min(saved.bornAt, now),
+          x: clamp(saved.x, 0, 1) * W, y: clamp(saved.y, 0, 1) * H,
+          normalizedX: clamp(saved.x, 0, 1), normalizedY: clamp(saved.y, 0, 1),
+          needsPosition: !W,
+          owner: -1, notice: 0, age: Math.max(0, now - saved.bornAt) / 1000,
+          settled: typeof saved.settled === 'number' && isFinite(saved.settled) ? Math.max(0, saved.settled) : 0,
+          ignored: false, phase: rand(0, 6.28)
+        });
+      });
+    }
   }
 
   // Wait for both stores before starting, so default values cannot overwrite a backup.
@@ -640,6 +665,13 @@
     const data = {
       version: 2,
       savedAt: Date.now(),
+      water: water,
+      leftovers: foods.map(function (p) {
+        return {
+          x: W ? p.x / W : 0, y: H ? p.y / H : 0,
+          bornAt: p.bornAt, settled: p.settled
+        };
+      }),
       fish: fish.map(function (f) {
         return { id: f.id, name: f.name, color: f.color, full: f.full, happy: f.happy, eaten: f.eaten, birthAt: f.birthAt, growthDays: f.growthDays, sizeMm: f.sizeMm };
       })
@@ -803,6 +835,13 @@
     });
 
     W = newW; H = newH;
+    foods.forEach(function (p) {
+      if (p.needsPosition) {
+        p.x = p.normalizedX * W;
+        p.y = p.normalizedY * H;
+        p.needsPosition = false;
+      }
+    });
     dpr = Math.min(window.devicePixelRatio || 1, 3);
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
@@ -1216,6 +1255,47 @@
     b.y = clamp(b.y + direction * step * wb, bounds.top, bounds.bottom);
   }
 
+  // Guppies are social shoaling fish that do best in groups; feed them one to
+  // three times daily. Fish waste and uneaten food release ammonia, so remove
+  // leftovers and change water regularly (PetMD, "Guppy Care").
+  // Guppies also learn to anticipate regular feeding times.
+  const HOUR_MS = 3600000;
+  let water = 100;
+  let waterFrom = 0;
+
+  function waterLossPerHour() {
+    // A small tank with two fry becomes dirty in about a week to ten days.
+    let perDay = 2;
+    fish.forEach(function (f) {
+      const growth = clamp((f.sizeMm - GROWTH.birthMm) / (GROWTH.maxMm - GROWTH.birthMm), 0, 1);
+      perDay += 2.5 + 2 * growth;
+    });
+    return perDay / 24;
+  }
+
+  function foodPollution(p, start, end) {
+    // Uneaten food breaks down gradually after it sinks, over up to 24 hours.
+    const rotStart = p.bornAt + 60000;
+    const rotEnd = p.bornAt + DAY_MS;
+    const a = Math.max(start, rotStart);
+    const b = Math.min(end, rotEnd);
+    return b > a ? 3 * (b - a) / (rotEnd - rotStart) : 0;
+  }
+
+  function advanceWater(start, end) {
+    const from = Math.max(start, waterFrom);
+    if (end <= from) return;
+    let loss = waterLossPerHour() * (end - from) / HOUR_MS;
+    foods.forEach(function (p) { loss += foodPollution(p, from, end); });
+    water = clamp(water - loss, 0, 100);
+  }
+
+  function discardWaste(p) {
+    // If too many pellets are in the tank, the oldest leftover still pollutes it.
+    const remaining = Math.max(0, 3 - foodPollution(p, p.bornAt, Date.now()));
+    water = clamp(water - remaining, 0, 100);
+  }
+
   // ---- Food ---------------------------------------------------------------
   function isFull(f) {
     // Stats decay continuously, even just after a fish reaches 100.
@@ -1242,6 +1322,7 @@
     // Keep pellets inside the water, where the fish can reach them.
     const p = {
       id: nextId++,
+      bornAt: Date.now(),
       x: clamp(x, S * 1.4, W - S * 1.4),
       y: clamp(y, S * 1.2, floorY()),
       owner: -1, notice: 0.3, age: 0, settled: 0,
@@ -1250,6 +1331,7 @@
     if (foods.length >= CONFIG.maxFood) {
       // Discard the oldest pellet so rapid tapping cannot grow the scene forever.
       const old = foods.shift();
+      discardWaste(old);
       fish.forEach(function (f) {
         if (f.food === old) { f.food = null; assignQueued(f); }
       });
@@ -1375,7 +1457,7 @@
       } else {
         p.settled += dt;
       }
-      return p.settled < CONFIG.settledLifetime && p.age < 60;
+      return Date.now() - p.bornAt < DAY_MS;
     });
 
     fish.forEach(function (f) { updateFish(f, dt); });
@@ -1486,10 +1568,12 @@
     });
 
     foods.forEach(function (p) {
-      const fade = p.settled > CONFIG.settledLifetime - 3
-        ? clamp((CONFIG.settledLifetime - p.settled) / 3, 0, 1) : 1;
+      const foodAge = Math.max(0, Date.now() - p.bornAt);
+      const fade = foodAge > DAY_MS - HOUR_MS ? clamp((DAY_MS - foodAge) / HOUR_MS, 0, 1) : 1;
+      const rotting = p.settled > 30 || foodAge > HOUR_MS;
       ctx.globalAlpha = fade;
-      text('*', p.x, p.y + S * 0.28, CONFIG.colors.food, Math.round(S * 1.05));
+      text(rotting ? '%' : '*', p.x, p.y + S * 0.28,
+        rotting ? '#a8a66b' : CONFIG.colors.food, Math.round(S * 1.05));
       ctx.globalAlpha = 1;
     });
 
