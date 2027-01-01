@@ -135,6 +135,7 @@
     }
     #add-fish { border: 1px dashed #7ee787; color: #7ee787; padding: 7px 12px; min-height: 38px; cursor: pointer; }
     #fish-count { color: #8faeae; }
+    #settings-clean { border: 1px dashed #55d6e8; padding: 7px 12px; min-height: 38px; color: #55d6e8; }
     button:disabled { opacity: 0.35; cursor: default; }
     .help { color: #8faeae; font-size: 12px; line-height: 1.4; margin: 10px 0; }
     .actions { display: flex; justify-content: flex-end; gap: 10px; }
@@ -205,6 +206,7 @@
       <div class="fields" id="fish-list"></div>
       <div class="list-tools">
         <button id="add-fish" type="button">[+ add fish]</button>
+        <button id="settings-clean" type="button">[clean tank]</button>
         <span id="fish-count"></span>
       </div>
       <p class="help">HUNGER shows how full each fish is. Food fills it up; it slowly drains over a few hours. Too much food makes a fish a little unhappy.</p>
@@ -1073,7 +1075,8 @@
   }
 
   function available(f) {
-    return f.state !== 'seek' && f.state !== 'sleep' && f.state !== 'rest';
+    return f.state !== 'seek' && f.state !== 'sleep' && f.state !== 'rest'
+      && f.state !== 'startled' && f.state !== 'calm';
   }
 
   // A lone fish has no companion; this inactive placeholder makes it wander alone.
@@ -1169,6 +1172,23 @@
       } else if (!night && f.state === 'sleep') {
         wander(f, false);
       }
+    }
+
+    if (f.state === 'startled' || f.state === 'calm') {
+      if (f.state === 'startled') {
+        move(f, f.tx, f.ty, base * 3.2, dt);
+        if (f.timer <= 0) {
+          setState(f, 'calm', 3);
+          target(f, f.x + (f.x < W / 2 ? 1 : -1) * S * 2, f.y);
+        }
+      } else {
+        move(f, f.tx, f.ty, base * 0.35, dt);
+        if (f.timer <= 0) {
+          if (night) startSleep(f);
+          else wander(f, false);
+        }
+      }
+      return;
     }
 
     if (f.state === 'rest') {
@@ -1536,6 +1556,30 @@
     updateHUD();
   }
 
+  function cleanTank() {
+    if (!startupComplete) return;
+    advanceStats();
+    water = 100;
+    waterFrom = 0;
+    foods = [];
+    cleaningTime = CLEANING_DURATION;
+    fish.forEach(function (f, i) {
+      f.food = null;
+      f.leader = false;
+      setState(f, 'startled', 1.2);
+      if (isNight()) f.nightAwake = 4.2;
+      // Dart away from the center of the tank, then settle down.
+      const awayRight = Math.abs(f.x - W / 2) < S ? i % 2 === 1 : f.x > W / 2;
+      const x = awayRight ? W - edgeMargin(f) - S : edgeMargin(f) + S;
+      const y = bounds.top + (bounds.bottom - bounds.top) * (0.2 + 0.6 * ((i + 0.5) / fish.length));
+      target(f, x, y);
+    });
+    changedSinceStart = true;
+    save();
+    updateHUD();
+    render();
+  }
+
   // ---- Particles and simulation -------------------------------------------
   function addBubble(x, y) {
     if (bubbles.length >= 36) bubbles.shift();
@@ -1549,6 +1593,7 @@
   function update(dt) {
     elapsed += dt;
     advanceStats();
+    if (cleaningTime > 0) cleaningTime = Math.max(0, cleaningTime - dt);
 
     foods = foods.filter(function (p) {
       p.age += dt;
@@ -1955,6 +2000,26 @@
     if (startupComplete) openRename(0);
   });
   document.getElementById('cancel').addEventListener('click', closeRename);
+  document.getElementById('clean').addEventListener('click', function (e) {
+    e.stopPropagation();
+    cleanTank();
+  });
+  document.getElementById('settings-clean').addEventListener('click', function () {
+    if (!startupComplete) return;
+    // Clean immediately, then close settings so the water change is visible.
+    // Apply any pending fish edits rather than losing them.
+    const changed = drafts.length !== fish.length || drafts.some(function (d, i) {
+      return d.fish !== fish[i] || d.name !== fish[i].name || d.color !== fish[i].color;
+    });
+    if (changed) {
+      const form = document.getElementById('form');
+      if (form.requestSubmit) form.requestSubmit();
+      else document.getElementById('save').click();
+    } else {
+      closeRename();
+    }
+    cleanTank();
+  });
 
   function releaseFood(removed) {
     foods.forEach(function (pellet) {
