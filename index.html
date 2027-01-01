@@ -1025,6 +1025,20 @@
     f.nextRest = elapsed + rand(90, 180);
   }
 
+  function activityBoost(f, amount) {
+    if (f.full < 25 || water < 25) amount *= 0.5;
+    const d = new Date();
+    const day = d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+    if (f.activityDay !== day) {
+      f.activityDay = day;
+      f.activityGain = 0;
+    }
+    // Frequent play is still fun, but its effect on happiness is limited each day.
+    const gain = Math.min(amount, Math.max(0, 8 - f.activityGain));
+    f.activityGain += gain;
+    f.happy = clamp(f.happy + gain, 0, 100);
+  }
+
   function available(f) {
     return f.state !== 'seek' && f.state !== 'sleep' && f.state !== 'rest';
   }
@@ -1073,6 +1087,8 @@
       other.partner = f;
       f.leader = true;
       other.leader = false;
+      activityBoost(f, 0.5);
+      activityBoost(other, 0.5);
       f.bubbleTimer = 0.4;
       other.bubbleTimer = 1.2;
       target(f, rand(bounds.left, bounds.right), rand(bounds.top, H * 0.72));
@@ -1213,6 +1229,10 @@
         clamp(other.x - other.dir * fishW * 0.6, bounds.left, bounds.right),
         clamp(other.y + (other.y < H / 2 ? 1 : -1) * fishSize * 2.2, bounds.top, bounds.bottom),
         base * 1.1 * energy(f), dt);
+      const nearby = fish.some(function (o) {
+        return o !== f && dist(f.x, f.y, o.x, o.y) <= Math.max(fishW * 1.8, S * 4);
+      });
+      if (nearby) activityBoost(f, 0.05 * dt);
     } else if (f.state === 'wander' || f.state === 'back') {
       if (dist(f.x, f.y, f.tx, f.ty) < S * 0.8) {
         // Slow down briefly, then pick another destination.
