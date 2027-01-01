@@ -38,9 +38,9 @@
       display: grid;
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto auto;
-      gap: 6px 12px;
+      gap: 3px 12px;
       padding: 0 40px 0 0;
-      font-size: 13px;
+      font-size: 12px;
       pointer-events: none;
       text-shadow: 0 0 3px #000, 0 0 2px #000, 0 0 1px #000;
     }
@@ -58,21 +58,16 @@
     }
     #settings svg { display: block; width: 22px; height: 22px; }
     .stats {
-      min-width: 0; display: grid;
-      grid-template-columns: auto minmax(0, 1fr);
-      grid-template-rows: auto auto;
-      column-gap: 0.8em; align-items: center;
+      min-width: 0; display: flex; flex-wrap: nowrap;
+      align-items: center; gap: 0 0.65em; white-space: nowrap;
     }
     .name {
-      display: block; grid-row: 1 / span 2; max-width: 6.5em; min-width: 3.5em; overflow: hidden;
+      display: block; flex: none; overflow: hidden;
       text-overflow: ellipsis; white-space: nowrap;
-      text-align: left; line-height: 1.3;
-      font-weight: bold;
+      text-align: left; line-height: 1.3; font-weight: bold;
     }
-    .fish0 .name { color: #ffad4d; }
-    .fish1 .name { color: #ff7eb6; }
-    .stat { display: flex; align-items: baseline; white-space: nowrap; line-height: 1.3; }
-    .stat .label { display: inline-block; width: 8ch; flex: none; }
+    .stat { display: flex; flex: none; align-items: baseline; white-space: nowrap; line-height: 1.3; }
+    .stat .label { display: inline-block; flex: none; margin-right: 0.5ch; }
     .bar { color: #7ee787; white-space: pre; }
     .bar .empty { color: #3d7044; }
     #tank { position: relative; flex: 1; min-height: 0; touch-action: none; }
@@ -137,36 +132,11 @@
     @media (orientation: landscape) {
       header {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        grid-template-rows: auto;
-        gap: 18px; padding: 0 40px 0 0; font-size: 12px;
+        grid-template-rows: none;
+        gap: 3px 14px; padding: 0 40px 0 0; font-size: 12px;
       }
-      .stats {
-        display: flex; flex-wrap: wrap;
-        align-items: baseline; gap: 0 0.9em;
-      }
-      .name { flex: 0 0 100%; max-width: 100%; }
       #settings { top: -8px; right: -4px; }
     }
-    /* More fish: portrait puts each fish on one stacked row;
-       landscape uses compact blocks arranged in columns. */
-    @media (orientation: portrait) {
-      header.dense .stats {
-        display: flex; align-items: center; gap: 0 0.6em;
-      }
-      header.dense .name {
-        flex: 0 0 4.8em; min-width: 0; max-width: 4.8em;
-      }
-    }
-    @media (orientation: landscape) {
-      header.dense .stats {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: auto auto auto;
-        gap: 0;
-      }
-      header.dense .name { min-width: 0; max-width: 100%; grid-row: auto; }
-    }
-    header.dense .stat .label { width: 7.5ch; }
 
     @media (orientation: landscape) and (max-height: 500px) {
       form { max-width: 760px; padding: 8px 12px; }
@@ -175,7 +145,7 @@
       h2 { margin-bottom: 6px; }
     }
     @media (min-width: 900px) and (min-height: 600px) {
-      header { font-size: 17px; }
+      header { font-size: 15px; }
     }
     @media (max-width: 340px) {
       header { font-size: 12px; gap: 2px 6px; }
@@ -195,13 +165,13 @@
         </button>
         <section class="stats fish0" aria-label="First fish">
           <div class="name"></div>
-          <div class="stat"><span class="label">HUNGER:</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>
-          <div class="stat"><span class="label">HAPPY:</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>
+          <div class="stat"><span class="label">HUNGER</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>
+          <div class="stat"><span class="label">HAPPY</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>
         </section>
         <section class="stats fish1" aria-label="Second fish">
           <div class="name"></div>
-          <div class="stat"><span class="label">HUNGER:</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>
-          <div class="stat"><span class="label">HAPPY:</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>
+          <div class="stat"><span class="label">HUNGER</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>
+          <div class="stat"><span class="label">HAPPY</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>
         </section>
       </header>
     </section>
@@ -582,7 +552,7 @@
   }
 
   // ---- HUD ----------------------------------------------------------------
-  let barLength = 8;
+  let barLength = 6;
   let hudBottom = 0;
   let panels = [];
   function syncPanels() {
@@ -598,8 +568,8 @@
       section.className = 'stats';
       section.innerHTML =
         '<div class="name"></div>' +
-        '<div class="stat"><span class="label">HUNGER:</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>' +
-        '<div class="stat"><span class="label">HAPPY:</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>';
+        '<div class="stat"><span class="label">HUNGER</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>' +
+        '<div class="stat"><span class="label">HAPPY</span><span class="bar" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100"></span></div>';
       hud.appendChild(section);
       return {
         fish: f, section: section,
@@ -634,6 +604,11 @@
     fish.forEach(function (f, i) {
       const p = panels[i];
       if (p.name.textContent !== f.name) p.name.textContent = f.name;
+      const longest = Math.min(7, fish.reduce(function (n, other) {
+        return Math.max(n, other.name.length);
+      }, 3));
+      const nameWidth = longest + 'ch';
+      if (p.name.style.width !== nameWidth) p.name.style.width = nameWidth;
       if (p.color !== f.color) {
         p.name.style.color = f.color;
         p.color = f.color;
@@ -648,60 +623,51 @@
     for (let i = 0; i < sections.length; i++) {
       const section = sections[i];
       const sr = section.getBoundingClientRect();
-      const items = section.querySelectorAll('.name, .stat');
-      for (let j = 0; j < items.length; j++) {
-        const item = items[j];
-        const r = item.getBoundingClientRect();
-        let width = r.width;
-        if (item.className === 'stat') {
-          width = item.querySelector('.label').getBoundingClientRect().width
-            + item.querySelector('.bar').getBoundingClientRect().width;
-        }
-        if (r.left < sr.left - 0.5 || r.left + width > sr.right + 0.5) return false;
+      for (let j = 0; j < section.children.length; j++) {
+        const r = section.children[j].getBoundingClientRect();
+        if (r.left < sr.left - 0.5 || r.right > sr.right + 0.5) return false;
       }
     }
-    const landscape = window.matchMedia('(orientation: landscape)').matches;
-    const limit = H * (landscape ? 0.34 : 0.32);
-    return hud.offsetHeight <= limit;
+    const hudRect = hud.getBoundingClientRect();
+    const gear = document.getElementById('settings').getBoundingClientRect();
+    // Leave the top-right corner clear for the settings gear.
+    for (let i = 0; i < sections.length; i++) {
+      const sr = sections[i].getBoundingClientRect();
+      if (sr.top < gear.bottom && sr.bottom > gear.top && sr.right > gear.left + 1) return false;
+    }
+    return hudRect.height <= H * 0.4;
   }
 
-  // Try readable layouts first; shrink fonts and shorten bars only when needed.
+  // Keep every fish on one line. Landscape uses two columns when they fit readably.
   function fitHUD(hud) {
     hud.style.fontSize = '';
     const base = parseFloat(window.getComputedStyle(hud).fontSize);
     const landscape = window.matchMedia('(orientation: landscape)').matches;
-    const n = fish.length;
     hud.classList.remove('dense');
-    if (landscape) {
-      const cols = n <= 2 ? 2 : Math.min(4, n);
-      hud.style.gridTemplateColumns = 'repeat(' + cols + ', minmax(0, 1fr))';
-      if (n >= 3) hud.classList.add('dense');
-    } else {
-      hud.style.gridTemplateColumns = 'minmax(0, 1fr)';
-      if (n >= 4) hud.classList.add('dense');
-    }
     hud.style.gridTemplateRows = 'none';
-    hud.style.gap = n >= 4 ? '3px 10px' : '';
 
-    const sizes = [];
-    for (let size = base; size > 8; size -= 0.5) sizes.push(size);
-    sizes.push(8);
-
-    for (let k = 0; k < sizes.length; k++) {
-      const size = sizes[k];
-      hud.style.fontSize = size + 'px';
-      const lengths = size <= 11 ? [8, 7, 6, 5, 4] : [8];
-      // Prefer slightly smaller text before shortening bars.
-      const tryLengths = size > 10 ? [8] : lengths;
-      for (let l = 0; l < tryLengths.length; l++) {
-        if (barLength !== tryLengths[l]) {
-          barLength = tryLengths[l];
-          updateHUD();
-        }
+    function attempt(cols, minimum, lengths) {
+      hud.style.gridTemplateColumns = 'repeat(' + cols + ', minmax(0, 1fr))';
+      for (let l = 0; l < lengths.length; l++) {
+        barLength = lengths[l];
         updateHUD();
-        if (hudFits(hud)) return;
+        for (let size = base; size >= minimum; size -= 0.5) {
+          hud.style.fontSize = size + 'px';
+          if (hudFits(hud)) return true;
+        }
       }
+      return false;
     }
+
+    if (landscape && fish.length > 1) {
+      if (attempt(2, 9, [6, 5, 4])) return;
+      // Very narrow landscape screens: stacked rows are easier to read.
+      if (W < 600 && attempt(1, 9, [6, 5, 4])) return;
+      attempt(2, 5, [4, 3]);
+      return;
+    }
+    if (attempt(1, 9, [6, 5, 4])) return;
+    attempt(1, 5, [4, 3]);
   }
 
   // ---- Layout -------------------------------------------------------------
