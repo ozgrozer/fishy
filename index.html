@@ -220,7 +220,8 @@
     settledLifetime: 12,       // seconds on the bottom before food disappears
     colors: {
       cyan: '#55d6e8', blue: '#398cff', green: '#7ee787',
-      food: '#f3e6a2', fish: ['#ffad4d', '#ff7eb6']
+      food: '#f3e6a2', fish: ['#ffad4d', '#ff7eb6', '#ffe66d', '#55d6e8',
+                             '#a6f06e', '#c792ff', '#ff6b6b', '#f2f2f2']
     }
   };
   const FONT = 'Menlo, Monaco, "Courier New", Courier, monospace';
@@ -442,17 +443,46 @@
     }
   }
 
+  const PALETTE_NAMES = ['Orange', 'Pink', 'Yellow', 'Cyan', 'Lime', 'Purple', 'Red', 'White'];
+  const MAX_FISH = 8;
+
+  function validColor(color, index) {
+    return CONFIG.colors.fish.indexOf(color) !== -1 ? color : defaultColor(index);
+  }
+
+  // Old saves contain two fish without ids or colors; fill those in on load.
   function applySave(data) {
     if (!data) return;
-    fish.forEach(function (f, i) {
-      const saved = data.fish[i];
-      if (!saved || typeof saved !== 'object') return;
+    const savedList = data.fish.filter(function (saved) {
+      return saved && typeof saved === 'object';
+    }).slice(0, MAX_FISH);
+    if (!savedList.length) return;
+
+    const restored = [];
+    const used = {};
+    savedList.forEach(function (saved, i) {
+      let id = saved.id;
+      if (typeof id !== 'number' || !isFinite(id) || id < 0 || Math.floor(id) !== id || used[id]) {
+        id = i;
+        while (used[id] || savedList.some(function (other, j) {
+          return j !== i && other.id === id;
+        })) id++;
+      }
+      used[id] = true;
+      const f = makeFish(i, id);
       f.name = cleanName(saved.name, i);
+      f.color = validColor(saved.color, i);
       f.full = validStat(saved.full, f.full);
       f.happy = validStat(saved.happy, f.happy);
       f.eaten = typeof saved.eaten === 'number' && isFinite(saved.eaten)
         ? Math.max(0, Math.floor(saved.eaten)) : 0;
+      restored.push(f);
     });
+    fish.splice.apply(fish, [0, fish.length].concat(restored));
+    if (W) {
+      foods = [];
+      restored.forEach(function (f, i) { placeFish(f, i); });
+    }
     if (typeof data.savedAt === 'number' && isFinite(data.savedAt)) {
       lastStats = Math.min(data.savedAt, Date.now());
     }
@@ -473,15 +503,13 @@
         updateHUD();
         resize();
       } else if (backup && (!originalLocal || backup.savedAt > originalLocal.savedAt)) {
-        // Keep the recovered aquarium if the user acted before the slow backup arrived.
-        // Restore its saved names unless the user renamed the fish in this session.
-        fish.forEach(function (f, i) {
-          if (!renamedSinceStart && backup.fish[i] && typeof backup.fish[i] === 'object') {
-            f.name = cleanName(backup.fish[i].name, i);
-          }
-        });
-        updateHUD();
-        resize();
+        // Recover the saved list unless the user has already changed the fish settings.
+        if (!renamedSinceStart) {
+          applySave(backup);
+          advanceStats();
+          updateHUD();
+          resize();
+        }
       }
       save();
     }
@@ -517,9 +545,10 @@
     if (!storageReady) return;
     advanceStats();
     const data = {
+      version: 2,
       savedAt: Date.now(),
       fish: fish.map(function (f) {
-        return { name: f.name, full: f.full, happy: f.happy, eaten: f.eaten };
+        return { id: f.id, name: f.name, color: f.color, full: f.full, happy: f.happy, eaten: f.eaten };
       })
     };
     latestSnapshot = data;
