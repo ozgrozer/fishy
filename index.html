@@ -34,7 +34,7 @@
       touch-action: none; cursor: crosshair;
     }
     header {
-      position: absolute; top: 24px; left: 24px; right: 16px; z-index: 1;
+      position: absolute; top: auto; bottom: 24px; left: 24px; right: 16px; z-index: 1;
       display: grid;
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto auto;
@@ -51,7 +51,7 @@
       touch-action: manipulation;
     }
     #settings, #clean {
-      position: absolute; top: 0; right: 0; z-index: 2;
+      position: absolute; top: auto; bottom: 0; right: 0; z-index: 2;
       pointer-events: auto;
       display: flex; align-items: center; justify-content: center;
       width: 16px; height: 18px; color: #55d6e8;
@@ -60,13 +60,14 @@
     #settings svg, #clean svg { display: block; width: 16px; height: 16px; }
     /* Enlarge invisible tap areas outward, keeping the visible icons together. */
     #settings::after, #clean::after {
-      content: ''; position: absolute; top: -18px; height: 40px;
+      content: ''; position: absolute; bottom: -18px; height: 40px;
       width: 40px;
     }
     #clean::after { right: -4px; }
     #settings::after { left: -4px; width: 44px; }
 
     #water-line {
+      order: 1;
       grid-column: 1 / -1;
       display: flex; align-items: center; min-width: 0; white-space: nowrap;
       min-height: 18px; padding-right: 46px;
@@ -737,7 +738,10 @@
   }
 
   let barLength = 6;
-  let hudBottom = 0;
+  let hudTop = 0;
+  function waterBottom() {
+    return hudTop > 0 ? Math.min(H, hudTop - 3) : H;
+  }
   let panels = [];
   function syncPanels() {
     if (panels.length === fish.length && panels.every(function (p, i) { return p.fish === fish[i]; })) return;
@@ -921,26 +925,27 @@
       setFont(fishSize);
       fishW = ctx.measureText('><(((o>').width;
     }
-    // Place the top row and controls close to the inside corners of the tank.
+    // The app already respects safe-area insets; keep the HUD inside the tank.
     const hud = document.querySelector('header');
     const inset = Math.round(Math.max(12, S * 0.9) * 1.1);
-    hud.style.top = inset + 'px';
+    hud.style.top = 'auto';
+    hud.style.bottom = inset + 'px';
     hud.style.left = inset + 'px';
     hud.style.right = inset + 'px';
     fitHUD(hud);
-    hudBottom = inset + hud.offsetHeight;
+    hudTop = H - inset - hud.offsetHeight;
 
     bounds = {
       left: S + fishW / 2,
       right: W - S - fishW / 2,
-      top: Math.max(S * 3.1, inset + hud.offsetHeight + fishSize * 1.35),
-      bottom: H - S - fishSize * 0.6
+      top: S * 2.6 + fishSize * 0.35,
+      bottom: waterBottom() - S - fishSize * 0.6
     };
 
     if (first) {
       fish.forEach(function (f, i) { placeFish(f, i); });
       for (let i = 0; i < 7; i++) {
-        addBubble(rand(S * 2, W - S * 2), rand(S * 2, H - S * 2));
+        addBubble(rand(S * 2, W - S * 2), rand(S * 2, Math.max(S * 2, floorY())));
       }
     } else {
       fish.forEach(function (f) {
@@ -961,7 +966,7 @@
   function placeFish(f, index) {
     if (fish.length <= 2) {
       f.x = W * (index % 2 === 0 ? 0.28 : 0.72);
-      f.y = H * (index % 2 === 0 ? 0.40 : 0.62);
+      f.y = waterBottom() * (index % 2 === 0 ? 0.40 : 0.62);
     } else {
       const cols = 2;
       const rows = Math.ceil(fish.length / cols);
@@ -973,7 +978,7 @@
       const right = index % 2 === 1;
       const distance = S * (3 + Math.floor(index / 2) * 1.5);
       f.x = right ? W - distance : distance;
-      f.y = H - S * (5 + Math.floor(index / 2) * 1.8);
+      f.y = waterBottom() - S * (5 + Math.floor(index / 2) * 1.8);
     }
     f.x = clamp(f.x, edgeMargin(f), W - edgeMargin(f));
     f.y = clamp(f.y, bounds.top, bounds.bottom);
@@ -989,7 +994,7 @@
     }
   }
 
-  function floorY() { return H - S * 1.3; }
+  function floorY() { return waterBottom() - S * 1.3; }
 
   // ---- Behavior state machine ---------------------------------------------
   // States: wander, play, social, rest, sleep, seek, back.
@@ -1048,13 +1053,13 @@
       const right = (fish.indexOf(f) % 2 === 1) !== (Math.random() < 0.12);
       const distance = S * rand(4.5, 8.5);
       target(f, right ? W - distance : distance,
-        Math.max(bounds.top, H - S * rand(5.5, 9.5)));
+        Math.max(bounds.top, waterBottom() - S * rand(5.5, 9.5)));
       return;
     }
     if (continueAway) {
-      target(f, f.x + f.dir * rand(W * 0.15, W * 0.3), rand(bounds.top, H * 0.75));
+      target(f, f.x + f.dir * rand(W * 0.15, W * 0.3), rand(bounds.top, Math.max(bounds.top, waterBottom() * 0.75)));
     } else {
-      target(f, rand(bounds.left, bounds.right), rand(bounds.top, Math.max(bounds.top, H * 0.76)));
+      target(f, rand(bounds.left, bounds.right), rand(bounds.top, Math.max(bounds.top, waterBottom() * 0.76)));
     }
   }
   function startSleep(f) {
@@ -1066,7 +1071,7 @@
       if (W >= H * 1.5) {
         target(f, W * (index === 0 ? 0.36 : 0.64), bounds.bottom - S * rand(0.5, 1.0));
       } else {
-        target(f, W * (index === 0 ? 0.32 : 0.68), H - S * 6.0 - (index === 0 ? fishSize * 0.3 : 0));
+        target(f, W * (index === 0 ? 0.32 : 0.68), waterBottom() - S * 6.0 - (index === 0 ? fishSize * 0.3 : 0));
       }
       return;
     }
@@ -1077,7 +1082,7 @@
     const rows = Math.ceil(fish.length / cols);
     const left = landscape ? W * 0.23 : W * 0.28;
     const right = W - left;
-    const bottom = landscape ? bounds.bottom - S * 0.7 : H - S * 6.0;
+    const bottom = landscape ? bounds.bottom - S * 0.7 : waterBottom() - S * 6.0;
     const spacing = Math.min(fishSize * 1.9, Math.max(0, bottom - bounds.top) / Math.max(1, rows));
     target(f, left + (right - left) * col / Math.max(1, cols - 1), bottom - row * spacing);
   }
@@ -1157,7 +1162,7 @@
       activityBoost(other, 0.5);
       f.bubbleTimer = 0.4;
       other.bubbleTimer = 1.2;
-      target(f, rand(bounds.left, bounds.right), rand(bounds.top, H * 0.72));
+      target(f, rand(bounds.left, bounds.right), rand(bounds.top, Math.max(bounds.top, waterBottom() * 0.72)));
       f.dartTimer = 1.4;
     } else if (r < sleepChance + 0.48 && other.state !== 'sleep' && other.state !== 'rest') {
       setState(f, 'social', rand(4, 6));
@@ -1295,7 +1300,7 @@
       if (f.leader) {
         f.dartTimer -= dt;
         if (f.dartTimer <= 0 || dist(f.x, f.y, f.tx, f.ty) < S) {
-          target(f, rand(bounds.left, bounds.right), rand(bounds.top, H * 0.72));
+          target(f, rand(bounds.left, bounds.right), rand(bounds.top, Math.max(bounds.top, waterBottom() * 0.72)));
           f.dartTimer = rand(1, 2.2);
         }
         move(f, f.tx, f.ty, base * 1.8 * energy(f), dt);
@@ -1482,7 +1487,7 @@
       if (tx < bounds.left || tx > bounds.right) {
         tx = clamp(tx, bounds.left, bounds.right);
         if (Math.abs(tx - loser.x) < fishW * 0.3) {
-          ty = p.y < H / 2 ? H * 0.78 : H * 0.23;
+          ty = p.y < H / 2 ? waterBottom() * 0.78 : waterBottom() * 0.23;
         }
       }
       target(loser, tx, ty);
@@ -1645,6 +1650,7 @@
         p.y = Math.min(floorY(), p.y + Math.max(16, H / 23) * dt);
         p.x = clamp(p.x + Math.sin(elapsed * 1.7 + p.phase) * 4 * dt, S * 1.4, W - S * 1.4);
       } else {
+        p.y = floorY();
         p.settled += dt;
       }
       return Date.now() - p.bornAt < DAY_MS;
@@ -1722,7 +1728,7 @@
     const cx = right ? W - S * 3.5 : S * 3.5;
     const size = Math.round(S * 1.55);
     const rowH = S * 1.65;
-    const bottom = H - S * 1.65;
+    const bottom = waterBottom() - S * 1.65;
     // Each row is listed from bottom to top; higher leaves sway more.
     const rows = [[-1, 0, 1], [-1.45, 1.45], [0]];
     rows.forEach(function (row, i) {
@@ -1750,7 +1756,7 @@
     for (let i = 0; i < count; i++) {
       // Fixed pseudo-random positions keep algae speckles from flickering.
       const x = ((i * 0.618034 + 0.13) % 1) * W + Math.sin(elapsed * 0.3 + i) * 3;
-      const y = hudBottom + S * 0.3 + ((i * 0.414214 + 0.21) % 1) * Math.max(0, H - hudBottom - S)
+      const y = S * 1.2 + ((i * 0.414214 + 0.21) % 1) * Math.max(0, waterBottom() - S * 2.4)
         + Math.cos(elapsed * 0.23 + i * 1.7) * 3;
       ctx.globalAlpha = 0.3 + murk * 0.5;
       text(specks[i % specks.length], x, y, i % 3 === 0 ? '#b1b96a' : '#79a653',
@@ -1768,7 +1774,7 @@
       const angle = i * 0.72 + progress * Math.PI * 4;
       const radius = (0.12 + (i % 14) / 15) * Math.min(1, 0.25 + progress * 1.5);
       const x = W / 2 + Math.cos(angle) * W * 0.44 * radius;
-      const y = H * (0.56 - progress * 0.12) + Math.sin(angle) * H * 0.32 * radius;
+      const y = waterBottom() * (0.56 - progress * 0.12) + Math.sin(angle) * waterBottom() * 0.32 * radius;
       text(chars[i % chars.length], x, y, i % 2 ? CONFIG.colors.cyan : CONFIG.colors.blue,
         Math.max(11, Math.round(S * (i % 3 === 0 ? 1 : 0.7))));
     }
@@ -1788,12 +1794,15 @@
     ctx.clip();
 
     drawWater();
+    // Nothing in the water should overlap the HUD along the bottom.
+    ctx.beginPath();
+    ctx.rect(S * 0.8, S * 0.8, Math.max(0, W - S * 1.6), Math.max(0, waterBottom() - S * 0.8));
+    ctx.clip();
     drawSeaweed(false);
     drawSeaweed(true);
 
     bubbles.forEach(function (b) {
-      // Fade bubbles out below the HUD so they don't cover the fish stats.
-      const alpha = clamp((b.y - hudBottom) / S, 0, 1);
+      const alpha = b.y > waterBottom() ? 0 : 1;
       if (alpha <= 0) return;
       ctx.globalAlpha = alpha;
       text('o', b.x, b.y, CONFIG.colors.blue, Math.max(9, Math.round(S * b.size)));
@@ -1848,11 +1857,11 @@
       // Show feeding feedback below the fish so it doesn't cover its name.
       // Near the bottom border, show it above the fish and its name instead.
       let effectY = e.y + fishSize * 1.5;
-      if (effectY > H - S - size * 0.7) {
+      if (effectY > waterBottom() - size * 0.7 - S * 0.3) {
         effectY = e.y - fishSize * 1.2;
       }
       text(e.text, clamp(e.x, S * 1.25 + half, W - S * 1.25 - half),
-        clamp(effectY, S + size, H - S - size * 0.7), e.color, size);
+        clamp(effectY, S + size, waterBottom() - size * 0.7 - S * 0.3), e.color, size);
       ctx.globalAlpha = 1;
     });
     ctx.restore();
