@@ -229,9 +229,10 @@
   const CONFIG = {
     storageKey: 'fishy.save.v1',
     fullnessPerHour: 3.5,      // slow enough for two meals a day
-    lonelyPerHour: 0.8,
+    awakeHappinessPerHour: 0.35, // awake fish gradually need fresh positive experiences
+    lonelyPerHour: 0.5,
     companyPerHour: 0.05,
-    sleepHappinessPerHour: 0.75,
+    sleepHappinessPerHour: 0.5,
     hungryHappinessPerHour: 1.2,
     missedMealPerHour: 1.0,
     dirtyWaterPerHour: 3,
@@ -363,6 +364,7 @@
     const missedHours = Math.max(0, end - Math.max(start, missedAt)) / 3600000;
 
     let rate = fish.length > 1 ? CONFIG.companyPerHour : -CONFIG.lonelyPerHour;
+    if (!nightSleep) rate -= CONFIG.awakeHappinessPerHour;
     rate -= waterDirt() * CONFIG.dirtyWaterPerHour;
     let change = rate * hours;
     change -= hungryHours * CONFIG.hungryHappinessPerHour;
@@ -1491,6 +1493,8 @@
         change += 3;
       } else if (f.meals.length === 0) {
         change += 1; // The first meal establishes a time to return to.
+      } else if (f.meals.some(function (t) { return now - t >= 12 * 3600000; })) {
+        change -= 1; // Feeding outside the usual times disrupts the routine.
       }
     }
     f.happy = clamp(f.happy + change, 0, 100);
