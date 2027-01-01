@@ -917,18 +917,32 @@
     dropFood((clientX - rect.left) * W / rect.width, (clientY - rect.top) * H / rect.height);
   }
 
-  canvas.addEventListener('touchstart', function (e) {
+  // Every tap on the main screen drops food, including the HUD and outer edges.
+  // Only the settings gear and its dialog are excluded.
+  function isFeedEvent(e) {
+    if (!W || modal.classList.contains('open')) return false;
+    let el = e.target;
+    while (el) {
+      if (el.id === 'settings' || el.id === 'modal') return false;
+      el = el.parentNode;
+    }
+    return true;
+  }
+  document.addEventListener('touchstart', function (e) {
+    if (!isFeedEvent(e)) return;
     e.preventDefault();
     lastTouch = Date.now();
     for (let i = 0; i < e.changedTouches.length; i++) {
       dropAt(e.changedTouches[i].clientX, e.changedTouches[i].clientY);
     }
   }, { passive: false });
-  canvas.addEventListener('touchend', function (e) {
+  document.addEventListener('touchend', function (e) {
+    if (!isFeedEvent(e)) return;
     e.preventDefault(); // Suppress the compatibility mouse click after a touch.
     lastTouch = Date.now();
   }, { passive: false });
-  canvas.addEventListener('click', function (e) {
+  document.addEventListener('click', function (e) {
+    if (!isFeedEvent(e)) return;
     if (Date.now() - lastTouch < 800) return;
     dropAt(e.clientX, e.clientY);
   });
