@@ -2,7 +2,9 @@
 
 A tiny ASCII aquarium with two fish to feed.
 
-Tap anywhere in the tank to drop food; the nearest fish swims over and eats it. Tap a fish's name or the settings gear in the top right to rename the fish. Names and stats are saved in your browser, and the stats keep changing slowly while the game is closed. The HUNGER bar shows how full a fish is.
+Tap anywhere in the tank, including over the stats, to drop food; the nearest fish swims over and eats it. Use the settings gear in the top right to rename the fish. Names and stats are saved in your browser's localStorage with an IndexedDB backup, and the stats keep changing slowly while the game is closed. The HUNGER bar shows how full a fish is.
+
+The aquarium follows your local time. Lights are on from 07:00 to 22:00, with a gradual dawn and dusk. The fish are active during the day and sleep at night.
 
 Fishy is a single self-contained `index.html` with no dependencies or build step. Open it directly in a browser, or serve it with GitHub Pages. On an iPhone, use Safari's Share menu and choose **Add to Home Screen** to open it full-screen.
 
