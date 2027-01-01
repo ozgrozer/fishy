@@ -1527,7 +1527,13 @@
       setFont(size);
       const half = ctx.measureText(e.text).width / 2;
       // Show feeding feedback below the fish so it doesn't cover its name.
-      text(e.text, clamp(e.x, S + half, W - S - half), e.y + fishSize * 1.5, e.color, size);
+      // Near the bottom border, show it above the fish and its name instead.
+      let effectY = e.y + fishSize * 1.5;
+      if (effectY > H - S - size * 0.7) {
+        effectY = e.y - fishSize * 1.2;
+      }
+      text(e.text, clamp(e.x, S * 1.25 + half, W - S * 1.25 - half),
+        clamp(effectY, S + size, H - S - size * 0.7), e.color, size);
       ctx.globalAlpha = 1;
     });
     ctx.restore();
