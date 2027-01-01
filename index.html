@@ -731,7 +731,8 @@
 
     // Geometric mean keeps character sizes similar in portrait and landscape.
     S = Math.round(clamp(Math.sqrt(W * H) / 24, 13, 34));
-    fishSize = Math.round(S * 1.4);
+    // Slightly smaller fish reduce crowding in a fuller aquarium.
+    fishSize = Math.round(S * (fish.length >= 5 ? 1.15 : 1.4));
     setFont(fishSize);
     fishW = ctx.measureText('><(((o>').width;
     if (fishW > W * 0.32) {
