@@ -394,8 +394,10 @@
   }
 
   let latestSnapshot = null;
+  let deferredBackup = false;
   function writeDatabase(data) {
     try {
+      if (deferredBackup) return;
       if (!database) {
         // If the database opens later, write the newest snapshot then.
         openDatabase().then(function (db) {
@@ -429,17 +431,44 @@
   }
 
   // Wait for both stores before starting, so default values cannot overwrite a backup.
+  let changedSinceStart = false;
   function load(done) {
     let finished = false;
-    function finish(backup) {
+    let originalLocal = null;
+
+    function finishLate(backup) {
+      if (!deferredBackup) return;
+      deferredBackup = false;
+      if (backup && (!originalLocal || backup.savedAt > originalLocal.savedAt) && !changedSinceStart) {
+        applySave(backup);
+        advanceStats();
+        updateHUD();
+        resize();
+      } else if (backup && (!originalLocal || backup.savedAt > originalLocal.savedAt)) {
+        // Keep the recovered aquarium if the user acted before the slow backup arrived.
+        // Restore its saved names unless the user renamed the fish in this session.
+        fish.forEach(function (f, i) {
+          if (!renamedSinceStart && backup.fish[i] && typeof backup.fish[i] === 'object') {
+            f.name = cleanName(backup.fish[i].name, i);
+          }
+        });
+        updateHUD();
+        resize();
+      }
+      save();
+    }
+
+    function finish(backup, timedOut) {
       if (finished) return;
       finished = true;
       clearTimeout(timeout);
       const local = readLocal();
+      originalLocal = local;
+      deferredBackup = !!timedOut;
       const chosen = backup && (!local || backup.savedAt > local.savedAt) ? backup : local;
       applySave(chosen);
       storageReady = true;
-      if (chosen) {
+      if (chosen && !(timedOut && !local)) {
         latestSnapshot = chosen;
         if (chosen === backup) writeLocal(chosen);
         if (!backup || backup.savedAt < chosen.savedAt) writeDatabase(chosen);
@@ -447,9 +476,14 @@
       done();
     }
     // Don't leave the aquarium blank if a browser's IndexedDB never responds.
-    const timeout = setTimeout(function () { finish(null); }, 2000);
-    readDatabase().then(finish, function () { finish(null); });
+    const timeout = setTimeout(function () { finish(null, true); }, 2000);
+    function received(backup) {
+      if (finished) finishLate(backup);
+      else finish(backup, false);
+    }
+    readDatabase().then(received, function () { received(null); });
   }
+  let renamedSinceStart = false;
 
   function save() {
     if (!storageReady) return;
@@ -928,6 +962,7 @@
     if (isFull(winner)) winner = order[1];
 
     foods.push(p);
+    changedSinceStart = true;
     save();
     if (isFull(winner) || queued(winner).length >= 2) {
       p.ignored = true;
@@ -1251,6 +1286,8 @@
   document.getElementById('form').addEventListener('submit', function (e) {
     e.preventDefault();
     fish.forEach(function (f, i) { f.name = cleanName(inputs[i].value, i); });
+    changedSinceStart = true;
+    renamedSinceStart = true;
     save();
     updateHUD();
     closeRename();
