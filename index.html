@@ -289,6 +289,7 @@
   let W = 0, H = 0, S = 18, fishSize = 26, fishW = 110, dpr = 1;
   let bounds = { left: 0, right: 100, top: 0, bottom: 100 };
   let foods = [], bubbles = [], effects = [];
+  let resumeFood = false;
   let elapsed = 0, lastFrame = 0, lastStats = Date.now();
   let saveClock = 0, hudClock = 0, bubbleClock = 0;
   let nextId = 1;
@@ -385,13 +386,12 @@
     if (now <= start) return;
     // Beyond two weeks the tank and the fish have long settled into neglect.
     if (now - start > 14 * 24 * 3600000) {
-      const cutoff = now - 14 * 24 * 3600000;
-      advanceStatsRange(start, start + 14 * 24 * 3600000, false);
-      const oldStart = start + 14 * 24 * 3600000;
-      // The remaining older period is approximated using the final condition.
-      advanceWater(oldStart, cutoff);
-      fish.forEach(function (f) { growFish(f, oldStart, cutoff); });
-      start = cutoff;
+      const simulatedEnd = start + 14 * 24 * 3600000;
+      advanceStatsRange(start, simulatedEnd, false);
+      // Approximate the remaining period without counting any time twice.
+      advanceWater(simulatedEnd, now);
+      fish.forEach(function (f) { growFish(f, simulatedEnd, now); });
+      return;
     }
     advanceStatsRange(start, now, now - start <= 10000);
   }
@@ -606,21 +606,25 @@
     // Older aquariums start with clean water at the moment they are migrated.
     waterFrom = hasWater ? 0 : Date.now();
     foods = [];
+    resumeFood = true;
     if (hasWater && Array.isArray(data.leftovers)) {
       const now = Date.now();
       data.leftovers.slice(-CONFIG.maxFood).forEach(function (saved, i) {
         if (!saved || typeof saved.x !== 'number' || !isFinite(saved.x)
             || typeof saved.y !== 'number' || !isFinite(saved.y)
             || typeof saved.bornAt !== 'number' || !isFinite(saved.bornAt)) return;
-        if (now - saved.bornAt >= DAY_MS && saved.bornAt <= data.savedAt) return;
+        // Retain recently expired leftovers until offline water pollution is calculated.
+        if (data.savedAt - saved.bornAt >= DAY_MS) return;
         foods.push({
           id: nextId++, bornAt: Math.min(saved.bornAt, now),
           x: clamp(saved.x, 0, 1) * W, y: clamp(saved.y, 0, 1) * H,
           normalizedX: clamp(saved.x, 0, 1), normalizedY: clamp(saved.y, 0, 1),
           needsPosition: !W,
-          owner: -1, notice: 0, age: Math.max(0, now - saved.bornAt) / 1000,
+          owner: typeof saved.owner === 'number' && fish.some(function (f) { return f.id === saved.owner; })
+            ? saved.owner : -1,
+          notice: 0.5, age: Math.max(0, now - saved.bornAt) / 1000,
           settled: typeof saved.settled === 'number' && isFinite(saved.settled) ? Math.max(0, saved.settled) : 0,
-          ignored: false, phase: rand(0, 6.28)
+          ignored: saved.ignored !== false, phase: rand(0, 6.28)
         });
       });
     }
@@ -688,8 +692,9 @@
       water: water,
       leftovers: foods.map(function (p) {
         return {
-          x: W ? p.x / W : 0, y: H ? p.y / H : 0,
-          bornAt: p.bornAt, settled: p.settled
+          x: p.needsPosition ? p.normalizedX : W ? p.x / W : 0,
+          y: p.needsPosition ? p.normalizedY : H ? p.y / H : 0,
+          bornAt: p.bornAt, settled: p.settled, owner: p.owner, ignored: p.ignored
         };
       }),
       fish: fish.map(function (f) {
@@ -1598,6 +1603,18 @@
     elapsed += dt;
     advanceStats();
     if (cleaningTime > 0) cleaningTime = Math.max(0, cleaningTime - dt);
+
+    if (resumeFood) {
+      resumeFood = false;
+      fish.forEach(function (f) {
+        if (queued(f).length && f.state !== 'seek') {
+          if (isNight() && f.state === 'sleep') {
+            wakeForFood(f);
+          }
+          assignQueued(f);
+        }
+      });
+    }
 
     foods = foods.filter(function (p) {
       p.age += dt;
