@@ -33,15 +33,8 @@ Two phones can share one tank. On the phone that has the tank you want to keep, 
 
 Sharing stays off until someone taps **[share this tank]** or **[join a tank]**, so existing tanks are not changed by this feature.
 
-### Using your own sync server
+The phone that first shared a tank has a **[delete shared tank]** button. Deleting removes the shared tank from the database for everyone, and each phone keeps its current fish as a local tank and stops syncing.
 
-By default, shared tanks are stored in the sync server built into this copy of fishy. To use your own free Supabase project instead:
-
-1. Create a project at https://supabase.com/.
-2. Open the **SQL editor**, paste the contents of [`supabase/schema.sql`](supabase/schema.sql), and run it.
-3. In the project's API settings, copy the project URL and the publishable key (or the legacy anon key).
-4. In fishy, open settings, tap **[advanced: sync server]**, paste the URL and key, and tap **[use this server]**. Do this on every phone that should share the tank, before sharing or joining.
-
-The database table is private. Phones can only read or update a tank through the `create_tank`, `get_tank`, and `put_tank` functions, and only if they know its code.
+The database table is private (see [`supabase/schema.sql`](supabase/schema.sql) for the reference schema). Phones can only read or update a tank through the `create_tank`, `get_tank`, and `put_tank` functions, and only if they know its code. `delete_tank` also requires the owner token, which is stored only on the creator's phone. The database stores only a hash of that token.
 
 Play at https://ozgrozer.github.io/fishy/
