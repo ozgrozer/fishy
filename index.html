@@ -172,7 +172,6 @@
     .actions { display: flex; justify-content: flex-end; gap: 10px; }
     .actions button { border: 1px dashed #55d6e8; padding: 7px 14px; min-height: 38px; }
     #save { color: #7ee787; border-color: #7ee787; }
-
     .share-section { border-top: 1px dashed #234b50; margin-top: 12px; padding-top: 8px; font-size: 12px; }
     .share-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
     .share-title { color: #55d6e8; }
@@ -1005,9 +1004,14 @@
           nextBreedAt: f.nextBreedAt, lastBirthAt: f.lastBirthAt };
       })
     };
+    if (syncActive() && shareMeta) {
+      pruneShareMeta(shareMeta, data.savedAt);
+      data.share = shareMeta;
+    }
     latestSnapshot = data;
     writeLocal(data);
     writeDatabase(data);
+    afterSaveForSync();
   }
 
   // ---- HUD ----------------------------------------------------------------
@@ -1948,6 +1952,7 @@
     f.full = clamp(f.full + CONFIG.foodFullness, 0, 100);
     f.happy = clamp(f.happy + (overfed ? -CONFIG.overfeedHappiness : CONFIG.foodHappiness), 0, 100);
     f.eaten += 1;
+    noteShareEvent('feed', f.id, isNight());
     f.chew = 0.35;
     f.food = null;
     if (isNight()) f.nightAwake = 2;
@@ -1961,6 +1966,7 @@
     const m = mouth(f);
     addBubble(m.x, m.y);
     assignQueued(f);
+    markSyncDirty();
 
     if (isFull(f)) {
       // Offer abandoned pellets to the nearest other fish that still has room.
@@ -2004,7 +2010,9 @@
       target(f, x, y);
     });
     changedSinceStart = true;
+    noteShareEvent('clean', -1, false);
     save();
+    markSyncDirty();
     updateHUD();
     render();
   }
@@ -2750,6 +2758,18 @@
 
     const kept = drafts.filter(function (d) { return d.fish; }).map(function (d) { return d.fish; });
     const removed = fish.filter(function (f) { return kept.indexOf(f) === -1; });
+    const beforeBabies = allowBabies;
+    const editAt = Date.now();
+    if (syncActive()) {
+      if (!shareMeta) shareMeta = newShareMeta();
+      removed.forEach(function (f) { shareMeta.tombs[f.id] = editAt; });
+      drafts.forEach(function (d, i) {
+        if (d.fish && (d.fish.name !== cleanName(d.name, i) || d.fish.color !== validColor(d.color, i)
+            || d.fish.sex !== (d.sex === 'female' ? 'female' : 'male'))) {
+          shareMeta.fishAt[d.fish.id] = editAt;
+        }
+      });
+    }
 
     // Remove deleted fish first so their food and play partners can be released.
     fish.splice.apply(fish, [0, fish.length].concat(kept));
@@ -2771,6 +2791,10 @@
         f.happy = 75;
         fish.push(f);
         placeFish(f, fish.length - 1);
+        if (syncActive() && shareMeta) {
+          shareMeta.born[f.id] = editAt;
+          shareMeta.fishAt[f.id] = editAt;
+        }
       }
       f.name = cleanName(d.name, i);
       f.color = validColor(d.color, i);
@@ -2780,10 +2804,12 @@
     allowBabies = babiesDraft;
     showSky = skyDraft;
     useRealWeather = weatherDraft;
+    if (syncActive() && shareMeta && beforeBabies !== allowBabies) shareMeta.settingsAt = editAt;
     if (useRealWeather) requestRealWeather();
     changedSinceStart = true;
     renamedSinceStart = true;
     save();
+    markSyncDirty();
     updateHUD();
     closeRename();
   });
@@ -2812,6 +2838,831 @@
       }
     }
   });
+
+
+  // ---- Shared tank sync ---------------------------------------------------
+  // Offline-first: the local save stays the source of truth for drawing.
+  // When a tank is shared, its snapshot also carries a small "share" block
+  // (event log, tombstones, per-fish edit times) so two phones can merge.
+  const SYNC_DEFAULT_URL = 'https://enetdbuqphspoxshjjia.supabase.co';
+  const SYNC_DEFAULT_KEY = 'sb_publishable_LunC7osHmR80DEx7lGXOdQ_tAx5e1M-';
+  const SYNC_INFO_KEY = 'fishy.sync.v1';
+  const SYNC_SERVER_KEY = 'fishy.sync.server.v1';
+  const BACKUP_KEY = 'fishy.backup.v1';
+  const SYNC_PUSH_DELAY = 3000;
+  const SYNC_PULL_INTERVAL = 45000;
+  const SYNC_EVENT_KEEP_MS = 14 * DAY_MS;
+  const SYNC_TOMBSTONE_KEEP_MS = 90 * DAY_MS;
+
+  let syncInfo = null; // { code, version, dirty, syncedAt }
+  let shareMeta = null; // { events, tombs, fishAt, born, settingsAt }
+  let syncServer = null; // { url, key } custom server, or null for default
+  let backupInfo = null; // { savedAt, fromCode }
+  let syncStatus = 'off';
+  let syncBusy = false;
+  let syncAgain = false;
+  let pushTimer = null;
+  let syncTrackIds = null;
+  let syncTrackBabies = 0;
+  let pendingJoin = null;
+
+  function syncActive() { return !!(syncInfo && syncInfo.code); }
+
+  function randomToken() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  }
+
+  function newShareMeta() {
+    return { events: [], tombs: {}, fishAt: {}, born: {}, settingsAt: 0 };
+  }
+
+  function readShareMeta(data) {
+    const meta = newShareMeta();
+    const raw = data && data.share && typeof data.share === 'object' ? data.share : null;
+    if (!raw) return meta;
+    if (Array.isArray(raw.events)) {
+      raw.events.forEach(function (e) {
+        if (!e || typeof e.id !== 'string' || typeof e.t !== 'number' || !isFinite(e.t)) return;
+        if (e.k !== 'feed' && e.k !== 'clean') return;
+        meta.events.push({ id: e.id, k: e.k, t: e.t, f: typeof e.f === 'number' ? e.f : -1, a: e.a === 1 ? 1 : 0 });
+      });
+    }
+    ['tombs', 'fishAt', 'born'].forEach(function (key) {
+      if (raw[key] && typeof raw[key] === 'object') {
+        Object.keys(raw[key]).forEach(function (id) {
+          const v = raw[key][id];
+          if (typeof v === 'number' && isFinite(v)) meta[key][id] = v;
+        });
+      }
+    });
+    if (typeof raw.settingsAt === 'number' && isFinite(raw.settingsAt)) meta.settingsAt = raw.settingsAt;
+    return meta;
+  }
+
+  function pruneShareMeta(meta, now) {
+    meta.events = meta.events.filter(function (e) { return now - e.t < SYNC_EVENT_KEEP_MS; })
+      .sort(function (a, b) { return a.t - b.t; }).slice(-300);
+    Object.keys(meta.tombs).forEach(function (id) {
+      if (now - meta.tombs[id] > SYNC_TOMBSTONE_KEEP_MS) delete meta.tombs[id];
+    });
+  }
+
+  function readJsonLocal(key) {
+    try {
+      const raw = window.localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+  function writeJsonLocal(key, value) {
+    try {
+      if (value === null) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, JSON.stringify(value));
+    } catch (e) {}
+  }
+  function dbGetKey(key) {
+    return openDatabase().then(function (db) {
+      return new Promise(function (resolve) {
+        if (!db) { resolve(null); return; }
+        try {
+          const tx = db.transaction('state', 'readonly');
+          const request = tx.objectStore('state').get(key);
+          request.onsuccess = function () { resolve(request.result === undefined ? null : request.result); };
+          request.onerror = function () { resolve(null); };
+          tx.onabort = function () { resolve(null); };
+        } catch (e) { resolve(null); }
+      });
+    }, function () { return null; });
+  }
+  function dbPutKey(key, value) {
+    return openDatabase().then(function (db) {
+      return new Promise(function (resolve) {
+        if (!db) { resolve(false); return; }
+        try {
+          const tx = db.transaction('state', 'readwrite');
+          if (value === null) tx.objectStore('state').delete(key);
+          else tx.objectStore('state').put(value, key);
+          tx.oncomplete = function () { resolve(true); };
+          tx.onerror = function () { resolve(false); };
+          tx.onabort = function () { resolve(false); };
+        } catch (e) { resolve(false); }
+      });
+    }, function () { return false; });
+  }
+
+  function validSyncInfo(info) {
+    return !!info && typeof info === 'object' && typeof info.code === 'string'
+      && /^FISH-[A-Z0-9]{8}$/.test(info.code);
+  }
+  function storeSyncInfo() {
+    writeJsonLocal(SYNC_INFO_KEY, syncInfo);
+    dbPutKey(SYNC_INFO_KEY, syncInfo);
+  }
+
+  function currentServer() {
+    if (syncServer && syncServer.url && syncServer.key) return syncServer;
+    return { url: SYNC_DEFAULT_URL, key: SYNC_DEFAULT_KEY };
+  }
+
+  function syncRpc(name, body) {
+    const server = currentServer();
+    if (typeof fetch !== 'function') return Promise.reject(new Error('fetch unavailable'));
+    if (navigator.onLine === false) return Promise.reject(new Error('offline'));
+    return fetch(server.url.replace(/\/+$/, '') + '/rest/v1/rpc/' + name, {
+      method: 'POST',
+      headers: { 'apikey': server.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        let data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        if (!res.ok) {
+          const err = new Error('server ' + res.status);
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  function normalizeCode(value) {
+    if (typeof value !== 'string') return null;
+    let c = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (c.slice(0, 4) === 'FISH') c = c.slice(4);
+    if (c.length !== 8) return null;
+    return 'FISH-' + c;
+  }
+
+  // Status line -------------------------------------------------------------
+  function setSyncStatus(state) {
+    syncStatus = state;
+    renderShareSection();
+  }
+  function idleSyncStatus() {
+    if (!syncActive()) return 'off';
+    if (navigator.onLine === false) return 'offline';
+    if (syncInfo.dirty) return 'pending';
+    return 'synced';
+  }
+  function renderShareSection() {
+    const active = syncActive();
+    const status = document.getElementById('share-status');
+    const labels = {
+      off: '', synced: 'synced', offline: 'offline, will sync',
+      pending: 'waiting to sync', syncing: 'syncing...', error: 'sync error, will retry'
+    };
+    const state = active ? (syncStatus === 'syncing' || syncStatus === 'error' ? syncStatus : idleSyncStatus()) : 'off';
+    status.textContent = labels[state] || '';
+    status.setAttribute('data-state', state);
+    const code = document.getElementById('share-code');
+    code.hidden = !active;
+    code.textContent = active ? syncInfo.code : '';
+    document.getElementById('share-start').hidden = active;
+    document.getElementById('share-join').hidden = active;
+    document.getElementById('share-copy').hidden = !active;
+    document.getElementById('share-now').hidden = !active;
+    document.getElementById('share-leave').hidden = !active;
+    document.getElementById('share-restore').hidden = !backupInfo;
+  }
+  function shareMessage(text) {
+    document.getElementById('share-message').textContent = text || '';
+  }
+
+  // Change tracking -----------------------------------------------------------
+  function markSyncDirty() {
+    if (!syncActive()) return;
+    syncInfo.dirty = true;
+    storeSyncInfo();
+    schedulePush();
+    renderShareSection();
+  }
+  function schedulePush() {
+    if (!syncActive()) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(function () { pushTimer = null; syncNow('push'); }, SYNC_PUSH_DELAY);
+  }
+  function noteShareEvent(kind, fishId, applied) {
+    if (!syncActive()) return;
+    if (!shareMeta) shareMeta = newShareMeta();
+    shareMeta.events.push({ id: randomToken(), k: kind, t: Date.now(), f: typeof fishId === 'number' ? fishId : -1, a: applied ? 1 : 0 });
+    pruneShareMeta(shareMeta, Date.now());
+  }
+  function currentIds() {
+    return fish.map(function (f) { return f.id; });
+  }
+  // Called after every save: notices births and fish list changes.
+  function afterSaveForSync() {
+    if (!syncActive()) { syncTrackIds = null; return; }
+    const ids = currentIds();
+    if (syncTrackIds) {
+      const changed = ids.length !== syncTrackIds.length || ids.some(function (id, i) { return id !== syncTrackIds[i]; });
+      if (changed && shareMeta) {
+        const previous = syncTrackIds;
+        const at = Date.now();
+        ids.forEach(function (id) {
+          if (previous.indexOf(id) === -1 && !shareMeta.born[id]) shareMeta.born[id] = at;
+        });
+      }
+      if (changed || babyNoticeUntil !== syncTrackBabies) markSyncDirty();
+    }
+    syncTrackIds = ids;
+    syncTrackBabies = babyNoticeUntil;
+  }
+
+  // Snapshots and merging -----------------------------------------------------
+  function snapshotFishIds(snap) {
+    const out = {};
+    (snap.fish || []).forEach(function (f) { if (f && typeof f.id === 'number') out[f.id] = true; });
+    return out;
+  }
+
+  // Makes sure every fish in a snapshot has a stable shared id, including
+  // old saves whose fish were stored without ids.
+  function prepareSnapshot(snap) {
+    const copy = JSON.parse(JSON.stringify(snap));
+    const used = {};
+    copy.fish = (copy.fish || []).filter(function (f) { return f && typeof f === 'object'; }).slice(0, MAX_FISH);
+    copy.fish.forEach(function (f, i) {
+      let id = f.id;
+      if (typeof id !== 'number' || !isFinite(id) || id < 0 || Math.floor(id) !== id || used[id]) {
+        id = i;
+        while (used[id]) id++;
+      }
+      used[id] = true;
+      f.id = id;
+    });
+    return copy;
+  }
+
+  function sameBirth(a, b) {
+    if (typeof a.birthAt !== 'number' || typeof b.birthAt !== 'number') return true;
+    return Math.abs(a.birthAt - b.birthAt) < 60000;
+  }
+
+  function mergeSnapshots(localSnap, remoteSnap) {
+    const L = prepareSnapshot(localSnap);
+    const R = prepareSnapshot(remoteSnap);
+    const lm = readShareMeta(L);
+    const rm = readShareMeta(R);
+    const now = Date.now();
+    const lAt = typeof L.savedAt === 'number' ? L.savedAt : 0;
+    const rAt = typeof R.savedAt === 'number' ? R.savedAt : 0;
+    const newer = rAt > lAt ? R : L;
+    const older = newer === R ? L : R;
+
+    // Fish ids are small numbers, so two phones adding fish offline can pick
+    // the same id for different fish. Give the remote newcomer a fresh id.
+    const lIds = snapshotFishIds(L);
+    let maxId = -1;
+    L.fish.concat(R.fish).forEach(function (f) { maxId = Math.max(maxId, f.id); });
+    const remap = {};
+    R.fish.forEach(function (rf) {
+      const lf = L.fish.filter(function (f) { return f.id === rf.id; })[0];
+      if (lf && !sameBirth(lf, rf)) {
+        maxId += 1;
+        remap[rf.id] = maxId;
+      }
+    });
+    function remapId(id) { return remap[id] !== undefined ? remap[id] : id; }
+    if (Object.keys(remap).length) {
+      R.fish.forEach(function (f) {
+        f.id = remapId(f.id);
+        if (typeof f.pregnantBy === 'number') f.pregnantBy = remapId(f.pregnantBy);
+      });
+      (R.leftovers || []).forEach(function (p) { if (p && typeof p.owner === 'number') p.owner = remapId(p.owner); });
+      rm.events.forEach(function (e) { if (e.f >= 0) e.f = remapId(e.f); });
+      ['tombs', 'fishAt', 'born'].forEach(function (key) {
+        Object.keys(remap).forEach(function (old) {
+          if (rm[key][old] !== undefined) { rm[key][remap[old]] = rm[key][old]; delete rm[key][old]; }
+        });
+      });
+    }
+
+    const merged = JSON.parse(JSON.stringify(newer));
+    const meta = newShareMeta();
+
+    // Event log: union by id.
+    const events = {};
+    lm.events.concat(rm.events).forEach(function (e) { if (!events[e.id]) events[e.id] = e; });
+    meta.events = Object.keys(events).map(function (id) { return events[id]; });
+
+    ['tombs', 'born'].forEach(function (key) {
+      [lm[key], rm[key]].forEach(function (src) {
+        Object.keys(src).forEach(function (id) {
+          meta[key][id] = Math.max(meta[key][id] || 0, src[id]);
+        });
+      });
+    });
+
+    // Fish list: union by id, minus deleted fish (tombstones).
+    const byId = {};
+    const order = [];
+    older.fish.concat(newer.fish).forEach(function (f) {
+      if (!byId[f.id]) { byId[f.id] = true; order.push(f.id); }
+    });
+    L.fish.concat(R.fish).forEach(function (f) {
+      if (order.indexOf(f.id) === -1) order.push(f.id);
+    });
+    const lFish = {}, rFish = {}, nFish = {};
+    L.fish.forEach(function (f) { lFish[f.id] = f; });
+    R.fish.forEach(function (f) { rFish[f.id] = f; });
+    newer.fish.forEach(function (f) { nFish[f.id] = f; });
+    const result = [];
+    order.forEach(function (id) {
+      const lf = lFish[id], rf = rFish[id];
+      const tomb = meta.tombs[id] || 0;
+      if (tomb) {
+        // A fish added again after the deletion would have a newer birth record.
+        const born = meta.born[id] || 0;
+        if (tomb >= born) return;
+      }
+      const base = nFish[id] || lf || rf;
+      const out = JSON.parse(JSON.stringify(base));
+      // Name, color and sex follow the most recent edit on either phone.
+      const lt = lm.fishAt[id] || 0, rt = rm.fishAt[id] || 0;
+      let pick = null;
+      if (lf && rf) pick = rt > lt ? rf : lf;
+      else pick = lf || rf;
+      if (pick) {
+        if (typeof pick.name === 'string') out.name = pick.name;
+        if (typeof pick.color === 'string') out.color = pick.color;
+        if (pick.sex === 'male' || pick.sex === 'female') out.sex = pick.sex;
+      }
+      if (out.sex !== 'female') { out.pregnantAt = 0; out.pregnantBy = -1; }
+      meta.fishAt[id] = Math.max(lt, rt);
+      byId[id] = true;
+      result.push(out);
+    });
+    merged.fish = result.slice(0, MAX_FISH);
+
+    // Tank settings follow the latest change.
+    if (rm.settingsAt > lm.settingsAt) merged.allowBabies = R.allowBabies !== false;
+    else if (lm.settingsAt > rm.settingsAt) merged.allowBabies = L.allowBabies !== false;
+    else merged.allowBabies = newer.allowBabies !== false;
+    meta.settingsAt = Math.max(lm.settingsAt, rm.settingsAt);
+
+    // Display preferences belong to this phone.
+    merged.showSky = L.showSky === true;
+    merged.useRealWeather = L.useRealWeather === true;
+    if (L.realWeather) merged.realWeather = L.realWeather;
+
+    // Stats come from the most recently saved snapshot (already decayed to its
+    // savedAt). Replay feeding and cleaning from the other phone that it missed.
+    const replay = [];
+    lm.events.forEach(function (e) {
+      const inRemote = rm.events.some(function (o) { return o.id === e.id; });
+      if (newer === R && !inRemote) replay.push(e);
+    });
+    rm.events.forEach(function (e) {
+      const inLocal = lm.events.some(function (o) { return o.id === e.id; });
+      if (newer === L && !inLocal) replay.push(e);
+    });
+    replay.sort(function (a, b) { return a.t - b.t; });
+    replay.forEach(function (e) { replayShareEvent(merged, e); });
+
+    pruneShareMeta(meta, now);
+    merged.share = meta;
+    return merged;
+  }
+
+  function snapshotHour(t) { return new Date(t).getHours(); }
+
+  // Decay fullness and happiness from start to end with the same hourly model
+  // the game uses, so a meal eaten in the past can be inserted at its time.
+  function decaySnapshotFish(snap, f, start, end) {
+    let t = start;
+    let guard = 0;
+    while (t < end && guard < 24 * 16) {
+      guard++;
+      const d = new Date(t);
+      const h = d.getHours();
+      const boundary = new Date(t);
+      boundary.setMinutes(0, 0, 0);
+      boundary.setHours(h + 1);
+      let stop = Math.min(end, boundary.getTime());
+      if (stop <= t) stop = Math.min(end, t + 3600000);
+      const hours = (stop - t) / 3600000;
+      const night = h >= 22 || h < 7;
+      const fullnessLoss = CONFIG.fullnessPerHour * (night ? CONFIG.sleepDecayFactor : 1);
+      const hungryHours = Math.max(0, hours - Math.max(0, (f.full - 25) / fullnessLoss));
+      const lastFed = typeof f.lastFed === 'number' ? f.lastFed : t;
+      const missedAt = lastFed + CONFIG.missedMealHours * 3600000;
+      const missedHours = Math.max(0, stop - Math.max(t, missedAt)) / 3600000;
+      const dirt = clamp((50 - (typeof snap.water === 'number' ? snap.water : 100)) / 50, 0, 1);
+      let rate = snap.fish.length > 1 ? CONFIG.companyPerHour : -CONFIG.lonelyPerHour;
+      if (!night) rate -= CONFIG.awakeHappinessPerHour;
+      rate -= dirt * CONFIG.dirtyWaterPerHour;
+      let change = rate * hours;
+      change -= hungryHours * CONFIG.hungryHappinessPerHour;
+      change -= missedHours * CONFIG.missedMealPerHour;
+      if (night) change += CONFIG.sleepHappinessPerHour * (hours - hungryHours * 0.5);
+      f.full = clamp(f.full - hours * fullnessLoss, 0, 100);
+      f.happy = clamp(f.happy + change, 0, 100);
+      t = stop;
+    }
+  }
+
+  function clockMinutesOf(t) {
+    const d = new Date(t);
+    return d.getHours() * 60 + d.getMinutes();
+  }
+
+  function replayShareEvent(snap, e) {
+    const savedAt = typeof snap.savedAt === 'number' ? snap.savedAt : Date.now();
+    if (e.t > savedAt + 60000) return;
+    if (e.k === 'clean') {
+      // Water was reset at e.t and has been getting dirty since then.
+      let perDay = 2;
+      snap.fish.forEach(function (f) {
+        const size = typeof f.sizeMm === 'number' ? f.sizeMm : GROWTH.birthMm;
+        const growth = clamp((size - GROWTH.birthMm) / (GROWTH.maxMm - GROWTH.birthMm), 0, 1);
+        perDay += 2.5 + 2 * growth;
+      });
+      const estimate = clamp(100 - (perDay / 24) * Math.max(0, savedAt - e.t) / 3600000, 0, 100);
+      const current = typeof snap.water === 'number' ? snap.water : 100;
+      if (estimate > current) snap.water = estimate;
+      if (Array.isArray(snap.leftovers)) {
+        snap.leftovers = snap.leftovers.filter(function (p) { return p && p.bornAt > e.t; });
+      }
+      return;
+    }
+    if (e.k !== 'feed') return;
+    const f = snap.fish.filter(function (x) { return x.id === e.f; })[0];
+    if (!f) return;
+    if (typeof f.birthAt === 'number' && e.t < f.birthAt) return;
+    const at = Math.min(e.t, savedAt);
+    // Rewind this fish's hunger and happiness to the meal time.
+    const before = { full: f.full, happy: f.happy };
+    rewindSnapshotFish(snap, f, at, savedAt);
+    const meals = Array.isArray(f.meals) ? f.meals.filter(function (t) { return typeof t === 'number'; }) : [];
+    const lastFed = typeof f.lastFed === 'number' && f.lastFed > 0 ? f.lastFed : at;
+    const overfed = f.full + CONFIG.foodFullness > 100;
+    const wasVeryHungry = f.full < 25;
+    const continuing = at - lastFed >= 0 && at - lastFed <= 30 * 60000 && meals.length > 0;
+    if (!continuing) {
+      const gap = (at - lastFed) / 3600000;
+      const recent = meals.filter(function (t) { return at - t < 24 * 3600000 && t <= at; });
+      let change = 0;
+      if (recent.length >= 3) {
+        change -= 2;
+      } else {
+        const current = clockMinutesOf(at);
+        const usual = meals.slice(-6).some(function (t) {
+          if (at - t < 12 * 3600000) return false;
+          const difference = Math.abs(current - clockMinutesOf(t));
+          return Math.min(difference, 1440 - difference) <= 120;
+        });
+        if (gap > CONFIG.missedMealHours || wasVeryHungry) change -= 2;
+        else if (overfed) change = 0;
+        else if (usual) change += 3;
+        else if (meals.length === 0) change += 1;
+        else if (meals.some(function (t) { return at - t >= 12 * 3600000; })) change -= 1;
+      }
+      f.happy = clamp(f.happy + change, 0, 100);
+      meals.push(at);
+      meals.sort(function (a, b) { return a - b; });
+      f.meals = meals.slice(-12);
+    }
+    f.lastFed = Math.max(lastFed, at);
+    f.full = clamp(f.full + CONFIG.foodFullness, 0, 100);
+    f.happy = clamp(f.happy + (overfed ? -CONFIG.overfeedHappiness : CONFIG.foodHappiness), 0, 100);
+    f.eaten = (typeof f.eaten === 'number' ? f.eaten : 0) + 1;
+    if (e.a === 1) f.happy = clamp(f.happy - 2, 0, 100); // woken at night
+    decaySnapshotFish(snap, f, at, savedAt);
+    void before;
+  }
+
+  // Estimates the fish's stats at an earlier time by running the decay model
+  // backwards approximately: decay forward from the earlier estimate is not
+  // linear near clamps, so search for the earlier fullness that decays to now.
+  function rewindSnapshotFish(snap, f, at, savedAt) {
+    if (savedAt <= at) return;
+    const targetFull = f.full, targetHappy = f.happy;
+    function forward(full, happy) {
+      const copy = JSON.parse(JSON.stringify(f));
+      copy.full = full;
+      copy.happy = happy;
+      decaySnapshotFish(snap, copy, at, savedAt);
+      return copy;
+    }
+    let lo = 0, hi = 100;
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (forward(mid, targetHappy).full < targetFull) lo = mid; else hi = mid;
+    }
+    const full = (lo + hi) / 2;
+    let hlo = 0, hhi = 100;
+    for (let i = 0; i < 24; i++) {
+      const mid = (hlo + hhi) / 2;
+      if (forward(full, mid).happy < targetHappy) hlo = mid; else hhi = mid;
+    }
+    f.full = full;
+    f.happy = (hlo + hhi) / 2;
+  }
+
+  // Adopt a snapshot (from the server or a backup) as the local tank.
+  function adoptSnapshot(snap) {
+    const keepSky = showSky, keepWeather = useRealWeather, keepReal = realWeather;
+    applySave(snap);
+    showSky = keepSky;
+    useRealWeather = keepWeather;
+    realWeather = keepReal;
+    shareMeta = readShareMeta(snap);
+    advanceStats();
+    updateHUD();
+    if (startupComplete) resize();
+    save();
+  }
+
+  function localSnapshot() {
+    save();
+    return latestSnapshot;
+  }
+
+  // Network flows -------------------------------------------------------------
+  function syncNow(reason) {
+    if (!syncActive() || !startupComplete) return Promise.resolve(false);
+    if (syncBusy) { syncAgain = true; return Promise.resolve(false); }
+    if (navigator.onLine === false) { setSyncStatus('offline'); return Promise.resolve(false); }
+    syncBusy = true;
+    setSyncStatus('syncing');
+    const code = syncInfo.code;
+    return syncRpc('get_tank', { p_code: code }).then(function (remote) {
+      if (!syncActive() || syncInfo.code !== code) return false;
+      if (!remote || !validSave(remote.state)) {
+        const err = new Error('missing');
+        err.missing = true;
+        throw err;
+      }
+      return mergeRemoteAndPush(remote, 0);
+    }).then(function (ok) {
+      syncBusy = false;
+      if (ok) setSyncStatus(idleSyncStatus());
+      if (syncAgain) { syncAgain = false; if (syncInfo && syncInfo.dirty) schedulePush(); }
+      return ok;
+    }, function (err) {
+      syncBusy = false;
+      syncAgain = false;
+      if (syncActive()) setSyncStatus(navigator.onLine === false ? 'offline' : 'error');
+      void err; void reason;
+      return false;
+    });
+  }
+
+  function mergeRemoteAndPush(remote, attempt) {
+
+    const code = syncInfo.code;
+    const remoteVersion = typeof remote.version === 'number' ? remote.version : Number(remote.version) || 0;
+    const local = localSnapshot();
+    const remoteChanged = remoteVersion !== syncInfo.version || attempt > 0;
+    if (!remoteChanged && !syncInfo.dirty) return Promise.resolve(true);
+    let merged = local;
+    if (remoteChanged) {
+      // Nothing of ours to upload: keep the merged tank without bumping the version.
+      if (!syncInfo.dirty) {
+        adoptSnapshot(mergeSnapshots(local, remote.state));
+        syncInfo.version = remoteVersion;
+        storeSyncInfo();
+        return Promise.resolve(true);
+      }
+      merged = mergeSnapshots(local, remote.state);
+      adoptSnapshot(merged);
+    }
+    merged = localSnapshot();
+    syncInfo.dirty = true;
+    storeSyncInfo();
+    return syncRpc('put_tank', { p_code: code, p_state: merged, p_base_version: remoteVersion }).then(function (res) {
+      if (!syncActive() || syncInfo.code !== code) return false;
+      if (res && res.ok) {
+        syncInfo.version = Number(res.version) || remoteVersion + 1;
+        syncInfo.dirty = false;
+        syncInfo.syncedAt = Date.now();
+        storeSyncInfo();
+        return true;
+      }
+      if (res && res.conflict && validSave(res.state) && attempt < 5) {
+        return mergeRemoteAndPush({ state: res.state, version: res.version }, attempt + 1);
+      }
+      throw new Error(res && res.error ? res.error : 'put failed');
+    });
+  }
+
+  function shareThisTank() {
+    if (!startupComplete || syncActive()) return;
+    shareMessage('sharing...');
+    save();
+    const meta = newShareMeta();
+    const now = Date.now();
+    fish.forEach(function (f) { meta.fishAt[f.id] = now; });
+    meta.settingsAt = now;
+    shareMeta = meta;
+    save();
+    const snap = latestSnapshot;
+    syncRpc('create_tank', { p_state: snap }).then(function (code) {
+      const normalized = normalizeCode(code);
+      if (!normalized) throw new Error('bad code');
+      syncInfo = { code: normalized, version: 1, dirty: false, syncedAt: Date.now() };
+      storeSyncInfo();
+      syncTrackIds = currentIds();
+      syncTrackBabies = babyNoticeUntil;
+      shareMessage('Share this code with the other phone.');
+      setSyncStatus('synced');
+    }, function () {
+      shareMeta = null;
+      save();
+      shareMessage(navigator.onLine === false ? 'You are offline. Connect to the internet to share.' : 'Could not share right now. Please try again.');
+      renderShareSection();
+    });
+  }
+
+  function startJoin() {
+    pendingJoin = null;
+    document.getElementById('share-confirm-panel').hidden = true;
+    document.getElementById('share-join-panel').hidden = false;
+    document.getElementById('share-join-code').value = '';
+    shareMessage('');
+    document.getElementById('share-join-code').focus();
+  }
+
+  function checkJoinCode() {
+    const code = normalizeCode(document.getElementById('share-join-code').value);
+    if (!code) { shareMessage('That code does not look right. It looks like FISH-XXXXXXXX.'); return; }
+    shareMessage('looking up tank...');
+    syncRpc('get_tank', { p_code: code }).then(function (remote) {
+      if (!remote || !validSave(remote.state)) {
+        shareMessage('No shared tank found for ' + code + '.');
+        return;
+      }
+      pendingJoin = { code: code, state: remote.state, version: Number(remote.version) || 1 };
+      const names = remote.state.fish.map(function (f, i) { return cleanName(f && f.name, i); }).join(', ');
+      document.getElementById('share-join-panel').hidden = true;
+      document.getElementById('share-confirm-panel').hidden = false;
+      document.getElementById('share-confirm-text').textContent = 'Join ' + code + ' (' + names + ')? '
+        + 'The fish currently on this phone will be replaced by the shared tank. '
+        + 'A backup of this phone\'s current tank is saved first, and you can restore it later.';
+      shareMessage('');
+    }, function () {
+      shareMessage(navigator.onLine === false ? 'You are offline. Connect to the internet to join.' : 'Could not reach the sync server. Please try again.');
+    });
+  }
+
+  function confirmJoin() {
+    if (!pendingJoin) return;
+    const join = pendingJoin;
+    pendingJoin = null;
+    save();
+    const backup = { savedAt: Date.now(), tankSavedAt: latestSnapshot.savedAt, state: latestSnapshot, fromCode: syncActive() ? syncInfo.code : '' };
+    writeJsonLocal(BACKUP_KEY, backup);
+    dbPutKey(BACKUP_KEY, backup).then(function () {
+      backupInfo = backup;
+      // Fetch again so the newest shared state is adopted.
+      return syncRpc('get_tank', { p_code: join.code }).then(function (remote) {
+        if (remote && validSave(remote.state)) join.state = remote.state, join.version = Number(remote.version) || join.version;
+      }, function () {}).then(function () {
+        syncInfo = { code: join.code, version: join.version, dirty: false, syncedAt: Date.now() };
+        adoptSnapshot(join.state);
+        storeSyncInfo();
+        syncTrackIds = currentIds();
+        syncTrackBabies = babyNoticeUntil;
+        document.getElementById('share-confirm-panel').hidden = true;
+        shareMessage('Joined ' + join.code + '.');
+        setSyncStatus('synced');
+      });
+    });
+  }
+
+  function leaveSharedTank() {
+    if (!syncActive()) return;
+    syncInfo = null;
+    storeSyncInfo();
+    clearTimeout(pushTimer);
+    shareMessage('Left the shared tank. These fish stay on this phone.');
+    setSyncStatus('off');
+  }
+
+  function restorePreviousTank() {
+    if (!backupInfo || !backupInfo.state || !validSave(backupInfo.state)) return;
+    const backup = backupInfo;
+    if (syncActive()) {
+      syncInfo = null;
+      storeSyncInfo();
+    }
+    adoptSnapshot(backup.state);
+    shareMessage('Your previous tank is back on this phone.');
+    setSyncStatus('off');
+  }
+
+  function copyShareCode() {
+    if (!syncActive()) return;
+    const text = syncInfo.code;
+    function fallback() {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(area);
+      shareMessage(ok ? 'Code copied.' : 'Press and hold the code to copy it.');
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { shareMessage('Code copied.'); }, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function saveCustomServer(useDefault) {
+    if (useDefault) {
+      syncServer = null;
+    } else {
+      const url = document.getElementById('share-server-url').value.trim();
+      const key = document.getElementById('share-server-key').value.trim();
+      if (!/^https:\/\/[^\s]+$/.test(url) || !key) {
+        shareMessage('Enter an https:// Supabase URL and its anon key.');
+        return;
+      }
+      syncServer = { url: url.replace(/\/+$/, ''), key: key };
+    }
+    writeJsonLocal(SYNC_SERVER_KEY, syncServer);
+    dbPutKey(SYNC_SERVER_KEY, syncServer);
+    shareMessage(syncServer ? 'Using your own sync server.' : 'Using the default sync server.');
+    if (syncActive()) syncNow('server');
+  }
+
+  function fillServerFields() {
+    document.getElementById('share-server-url').value = syncServer ? syncServer.url : '';
+    document.getElementById('share-server-key').value = syncServer ? syncServer.key : '';
+  }
+
+  function bindShareUi() {
+    document.getElementById('share-start').addEventListener('click', shareThisTank);
+    document.getElementById('share-join').addEventListener('click', startJoin);
+    document.getElementById('share-copy').addEventListener('click', copyShareCode);
+    document.getElementById('share-now').addEventListener('click', function () { syncNow('manual'); });
+    document.getElementById('share-leave').addEventListener('click', leaveSharedTank);
+    document.getElementById('share-restore').addEventListener('click', restorePreviousTank);
+    document.getElementById('share-join-next').addEventListener('click', checkJoinCode);
+    document.getElementById('share-join-cancel').addEventListener('click', function () {
+      document.getElementById('share-join-panel').hidden = true;
+      shareMessage('');
+    });
+    document.getElementById('share-join-code').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); checkJoinCode(); }
+    });
+    document.getElementById('share-confirm-yes').addEventListener('click', confirmJoin);
+    document.getElementById('share-confirm-no').addEventListener('click', function () {
+      pendingJoin = null;
+      document.getElementById('share-confirm-panel').hidden = true;
+    });
+    document.getElementById('share-advanced-toggle').addEventListener('click', function () {
+      const fields = document.getElementById('share-advanced-fields');
+      fields.hidden = !fields.hidden;
+      this.setAttribute('aria-expanded', fields.hidden ? 'false' : 'true');
+      fillServerFields();
+    });
+    document.getElementById('share-server-save').addEventListener('click', function () { saveCustomServer(false); });
+    document.getElementById('share-server-reset').addEventListener('click', function () { saveCustomServer(true); fillServerFields(); });
+    // Keep taps inside the section from reaching the tank or closing dialogs.
+    document.getElementById('share-section').addEventListener('click', function (e) { e.stopPropagation(); });
+  }
+
+  // Load sync settings after the tank itself has loaded. Missing sync data
+  // simply means sharing is off, so older saves are untouched.
+  function initSync() {
+    const localInfo = readJsonLocal(SYNC_INFO_KEY);
+    const localServer = readJsonLocal(SYNC_SERVER_KEY);
+    const localBackup = readJsonLocal(BACKUP_KEY);
+    return Promise.all([
+      dbGetKey(SYNC_INFO_KEY), dbGetKey(SYNC_SERVER_KEY), dbGetKey(BACKUP_KEY)
+    ]).then(function (dbValues) {
+      syncInfo = validSyncInfo(localInfo) ? localInfo : (validSyncInfo(dbValues[0]) ? dbValues[0] : null);
+      if (syncInfo) {
+        syncInfo.version = Number(syncInfo.version) || 0;
+        syncInfo.dirty = !!syncInfo.dirty;
+      }
+      syncServer = localServer && localServer.url ? localServer : (dbValues[1] && dbValues[1].url ? dbValues[1] : null);
+      backupInfo = localBackup && validSave(localBackup.state) ? localBackup
+        : (dbValues[2] && validSave(dbValues[2].state) ? dbValues[2] : null);
+      if (syncActive()) {
+        shareMeta = readShareMeta(latestSnapshot);
+        syncTrackIds = currentIds();
+        syncTrackBabies = babyNoticeUntil;
+      }
+      bindShareUi();
+      renderShareSection();
+      if (syncActive()) syncNow('open');
+      setInterval(function () {
+        if (syncActive() && !document.hidden) syncNow('interval');
+      }, SYNC_PULL_INTERVAL);
+    }, function () {
+      bindShareUi();
+      renderShareSection();
+    });
+  }
 
   // ---- Lifecycle ----------------------------------------------------------
   function frame(now) {
@@ -2842,8 +3693,16 @@
     lastFrame = 0;
     updateHUD();
     save();
+    if (!document.hidden && syncActive()) syncNow('visible');
   });
   window.addEventListener('pagehide', save);
+  window.addEventListener('online', function () {
+    if (syncActive()) syncNow('online');
+    else renderShareSection();
+  });
+  window.addEventListener('offline', function () {
+    if (syncActive()) setSyncStatus('offline');
+  });
   window.addEventListener('pageshow', function () {
     if (!startupComplete) return;
     advanceStats();
@@ -2872,6 +3731,7 @@
     resize();
     save();
     window.requestAnimationFrame(frame);
+    initSync();
     if ('serviceWorker' in navigator &&
         (window.location.protocol === 'https:' || window.location.protocol === 'http:')) {
       registerOffline();
