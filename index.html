@@ -1063,6 +1063,8 @@
     if (end <= start) return;
     // Bound work even if the device clock jumps years ahead.
     const earliest = Math.max(start, end - 120 * DAY_MS);
+    // While another visible device leads the live scene, it owns births.
+    if (liveFollowing) return;
     fish.slice().forEach(function (female) {
       if (female.sex !== 'female') return;
       if (female.pregnantAt && female.pregnantAt + GESTATION_MS <= end) {
@@ -2761,8 +2763,12 @@
       return Date.now() - p.bornAt < DAY_MS;
     });
 
-    fish.forEach(function (f) { updateFish(f, dt); });
-    separateFish(dt);
+    fish.forEach(function (f) {
+      if (liveFollowing) liveFollowFish(f, dt);
+      else updateFish(f, dt);
+    });
+    if (liveFollowing) liveFollowFoods(dt);
+    else separateFish(dt);
     updateMoodCues();
 
     bubbleClock += dt;
