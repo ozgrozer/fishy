@@ -4582,6 +4582,10 @@
       headers: { 'apikey': SYNC_DEFAULT_KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     }).then(function (res) {
+      try {
+        const hdr = res.headers && res.headers.get && res.headers.get('date');
+        if (hdr) liveNoteServerDate(Date.parse(hdr));
+      } catch (e) {}
       return res.text().then(function (text) {
         let data = null;
         try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
@@ -5666,14 +5670,15 @@
   }
 
 
-  // ---- Live sync (Realtime broadcast + presence) ---------------------------
-  // Realtime only accelerates the shared tank. The event log and REST merge
-  // stay the source of truth, so the aquarium keeps working if this is down.
+
+  // ---- Live sync (deterministic lockstep + rollback over Realtime) ---------
+  // Realtime carries timestamped inputs, 2s state hashes, and full snapshots
+  // for late joiners / drift recovery. REST put_tank + event log remain the
+  // durable source of truth.
   const LIVE_HEARTBEAT_MS = 25000;
-  const LIVE_SNAPSHOT_MS = 1000;
-  const LIVE_EASE = 0.14;
-  const LIVE_STALE_MS = 4000;
-  const LIVE_SEEN_LIMIT = 240;
+  const LIVE_HASH_TICKS = 40; // ~2 seconds at 20 ticks/s
+  const LIVE_SEEN_LIMIT = 400;
+  const LIVE_SNAP_REQ_GAP_MS = 1800;
 
   let liveSocket = null;
   let liveJoined = false;
@@ -5690,18 +5695,20 @@
   let livePresence = {};
   let liveLeader = '';
   let liveFollowing = false;
-  let liveLastSnap = 0;
-  let liveSnapTimer = null;
   let liveSeen = {};
   let liveSeenOrder = [];
-  let livePoses = {};
-  let liveFoodSeen = {};
-  let livePullTimer = null;
-  let livePushTimer = null;
-  let liveBubbleSeed = 1;
   let liveSent = 0;
   let liveReceived = 0;
-  let liveApplying = false;
+  let liveServerOffset = 0;
+  let liveBestRtt = Infinity;
+  let livePingTimer = null;
+  let liveSnapDebounce = null;
+  let liveLastSnapReq = 0;
+  let livePendingHash = null;
+  let liveDroppedUnexpected = false;
+  let liveSnapCount = 0;
+  let liveRollbackCount = 0;
+  let liveHashMismatchCount = 0;
 
   function liveDeviceId() {
     if (liveDevice) return liveDevice;
@@ -5717,6 +5724,17 @@
 
   function liveArea() {
     return Math.max(1, Math.round(window.innerWidth || 1)) * Math.max(1, Math.round(window.innerHeight || 1));
+  }
+
+  function liveServerNow() {
+    return Date.now() + liveServerOffset;
+  }
+
+  function liveNoteServerDate(ms) {
+    if (typeof ms !== 'number' || !isFinite(ms)) return;
+    if (liveBestRtt === Infinity) {
+      liveServerOffset = ms - Date.now();
+    }
   }
 
   function liveHash(code) {
@@ -5778,12 +5796,39 @@
   }
 
   function liveBroadcast(name, payload) {
-    if (!liveReady() || liveApplying) return;
+    if (!liveReady()) return;
     liveSend('broadcast', { type: 'broadcast', event: name, payload: payload });
   }
 
   function livePeers() {
     return Object.keys(livePresence);
+  }
+
+  function livePingLeader() {
+    if (!liveReady() || !liveLeader || liveLeader === liveDeviceId()) return;
+    liveBroadcast('ping', { from: liveDeviceId(), to: liveLeader, t0: Date.now() });
+  }
+
+  function liveRequestSnap(force) {
+    if (!liveReady() || !liveLeader || liveLeader === liveDeviceId()) return;
+    const now = Date.now();
+    if (!force && now - liveLastSnapReq < LIVE_SNAP_REQ_GAP_MS) return;
+    liveLastSnapReq = now;
+    liveBroadcast('req_snap', { from: liveDeviceId(), to: liveLeader });
+  }
+
+  function liveSendSnapSoon() {
+    if (!liveReady() || liveLeader !== liveDeviceId() || livePeers().length < 2) return;
+    if (liveSnapDebounce) return;
+    liveSnapDebounce = setTimeout(function () {
+      liveSnapDebounce = null;
+      if (!liveReady() || liveLeader !== liveDeviceId() || livePeers().length < 2) return;
+      liveBroadcast('snap', {
+        from: liveDeviceId(),
+        t: liveServerNow(),
+        st: simCaptureState(true)
+      });
+    }, 60);
   }
 
   function liveElect() {
@@ -5799,18 +5844,13 @@
     });
     const previous = liveLeader;
     liveLeader = best;
-    const wasFollowing = liveFollowing;
     liveFollowing = !!(liveReady() && best && best !== liveDeviceId() && ids.length >= 2);
-    if (wasFollowing && !liveFollowing) {
-      // Resume local decisions from the positions already on screen.
-      fish.forEach(function (f) {
-        if (f.state === 'seek' && f.food && foods.indexOf(f.food) !== -1) return;
-        if (f.state === 'sleep') return;
-        f.timer = Math.max(f.timer, 0.4);
-      });
+    if (liveFollowing && previous !== liveLeader) {
+      liveBestRtt = Infinity;
+      livePingLeader();
+      liveRequestSnap(true);
     }
-    if (previous !== liveLeader) renderLiveStatus();
-    else renderLiveStatus();
+    renderLiveStatus();
   }
 
   function liveTrack() {
@@ -5845,371 +5885,107 @@
   function liveApplyPresenceDiff(payload) {
     const joins = payload && payload.joins ? payload.joins : {};
     const leaves = payload && payload.leaves ? payload.leaves : {};
+    let otherJoined = false;
     Object.keys(joins).forEach(function (key) {
       const meta = livePresenceMeta(joins[key]);
-      if (meta) livePresence[key] = meta;
+      if (meta) {
+        if (key !== liveDeviceId() && !livePresence[key]) otherJoined = true;
+        livePresence[key] = meta;
+      }
     });
     Object.keys(leaves).forEach(function (key) { delete livePresence[key]; });
     liveElect();
+    if (otherJoined && liveLeader === liveDeviceId() && livePeers().length >= 2) {
+      liveSendSnapSoon();
+    }
   }
 
-  function liveNormFishX(x) {
-    return (x - bounds.left) / Math.max(1, bounds.right - bounds.left);
-  }
-  function liveNormFishY(y) {
-    return (y - bounds.top) / Math.max(1, bounds.bottom - bounds.top);
-  }
-  function liveDenormFishX(n) {
-    return bounds.left + n * Math.max(1, bounds.right - bounds.left);
-  }
-  function liveDenormFishY(n) {
-    return bounds.top + n * Math.max(1, bounds.bottom - bounds.top);
-  }
-  function liveRound(n) { return Math.round(n * 1000) / 1000; }
-
-  function liveSnapshot() {
+  function liveBroadcastHash() {
     if (!liveReady() || liveLeader !== liveDeviceId() || livePeers().length < 2) return;
-    const spanX = Math.max(1, bounds.right - bounds.left);
-    const spanY = Math.max(1, bounds.bottom - bounds.top);
-    const payload = {
-      id: liveDeviceId(),
-      t: Date.now(),
-      f: fish.map(function (f) {
-        return [
-          f.id,
-          liveRound(liveNormFishX(f.x)),
-          liveRound(liveNormFishY(f.y)),
-          f.dir < 0 ? -1 : 1,
-          f.state || 'wander',
-          liveRound(liveNormFishX(f.tx)),
-          liveRound(liveNormFishY(f.ty)),
-          liveRound(f.vx / spanX),
-          liveRound(f.vy / spanY)
-        ];
-      }),
-      p: foods.map(function (p) {
-        return [p.sid || String(p.id), liveRound(W ? p.x / W : 0), liveRound(H ? p.y / H : 0), p.owner];
-      }),
-      b: liveBubbleSeed
-    };
-    liveBroadcast('snap', payload);
+    liveBroadcast('hash', {
+      from: liveDeviceId(),
+      tick: simTick,
+      h: simStateHash()
+    });
   }
 
-  function liveScheduleSnapshots() {
-    clearInterval(liveSnapTimer);
-    liveSnapTimer = setInterval(function () {
-      if (document.hidden) return;
-      liveSnapshot();
-    }, LIVE_SNAPSHOT_MS);
+  function liveCheckHash(payload) {
+    if (!payload || payload.from !== liveLeader || payload.from === liveDeviceId()) return;
+    const tick = payload.tick;
+    const expected = payload.h;
+    if (typeof tick !== 'number' || typeof expected !== 'number') return;
+    if (tick === simTick) {
+      if (simStateHash() !== expected) {
+        liveHashMismatchCount++;
+        liveRequestSnap(false);
+      }
+      return;
+    }
+    if (tick < simTick) {
+      const past = simFindHistory(tick);
+      if (past) {
+        if (past.hash !== expected) {
+          liveHashMismatchCount++;
+          liveRequestSnap(false);
+        }
+      } else {
+        liveHashMismatchCount++;
+        liveRequestSnap(false);
+      }
+      return;
+    }
+    livePendingHash = { tick: tick, h: expected };
   }
 
   function liveReceiveSnap(payload) {
-    if (!payload || payload.id !== liveLeader || payload.id === liveDeviceId()) return;
-    if (!liveFollowing) return;
-    const now = performance.now();
-    (payload.f || []).forEach(function (row) {
-      if (!row || typeof row[0] !== 'number') return;
-      livePoses[row[0]] = {
-        x: liveDenormFishX(Number(row[1]) || 0),
-        y: liveDenormFishY(Number(row[2]) || 0),
-        dir: row[3] < 0 ? -1 : 1,
-        state: typeof row[4] === 'string' ? row[4] : 'wander',
-        tx: liveDenormFishX(Number(row[5]) || 0),
-        ty: liveDenormFishY(Number(row[6]) || 0),
-        vx: (Number(row[7]) || 0) * Math.max(1, bounds.right - bounds.left),
-        vy: (Number(row[8]) || 0) * Math.max(1, bounds.bottom - bounds.top),
-        at: now
-      };
-    });
-    liveSyncFoods(payload.p || []);
-    if (typeof payload.b === 'number') liveBubbleSeed = payload.b;
-    liveLastSnap = now;
-  }
-
-  function liveSyncFoods(list) {
-    const present = {};
-    list.forEach(function (row) {
-      if (!row) return;
-      const sid = String(row[0]);
-      present[sid] = true;
-      let pellet = foods.filter(function (p) { return p.sid === sid; })[0];
-      const x = clamp(Number(row[1]) || 0, 0, 1) * W;
-      const y = clamp(Number(row[2]) || 0, 0, 1) * H;
-      if (!pellet) {
-        pellet = {
-          id: nextId++, sid: sid, bornAt: Date.now(),
-          x: x, y: y, owner: typeof row[3] === 'number' ? row[3] : -1,
-          notice: 0.3, age: 0, settled: 0, ignored: false, phase: 0, liveRemote: true
-        };
-        foods.push(pellet);
-      } else {
-        pellet.liveX = x;
-        pellet.liveY = y;
-        if (typeof row[3] === 'number') pellet.owner = row[3];
-      }
-      liveFoodSeen[sid] = true;
-    });
-    foods = foods.filter(function (p) {
-      if (!p.sid) return true;
-      if (present[p.sid]) return true;
-      // Keep a pellet this device just dropped until the leader has reported it.
-      if (!liveFoodSeen[p.sid] && Date.now() - p.bornAt < 2500) return true;
-      if (liveFoodSeen[p.sid]) return false;
-      return true;
-    });
-  }
-
-  function liveFollowFish(f, dt) {
-    const s = livePoses[f.id];
-    if (!s || performance.now() - liveLastSnap > LIVE_STALE_MS) {
-      updateFish(f, dt);
-      return;
+    if (!payload || payload.from !== liveLeader || payload.from === liveDeviceId()) return;
+    if (!payload.st || typeof payload.st.tick !== 'number') return;
+    if (typeof payload.t === 'number' && liveBestRtt === Infinity) {
+      liveServerOffset = payload.t - Date.now();
     }
-    const age = Math.min(0.7, (performance.now() - s.at) / 1000);
-    const tx = clamp(s.x + s.vx * age, edgeMargin(f), W - edgeMargin(f));
-    const ty = clamp(s.y + s.vy * age, bounds.top, bounds.bottom);
-    const k = 1 - Math.exp(-dt / LIVE_EASE);
-    f.x += (tx - f.x) * k;
-    f.y += (ty - f.y) * k;
-    f.vx = s.vx;
-    f.vy = s.vy;
-    if (s.dir !== f.dir) {
-      f.dir = s.dir;
-      f.turn = 0;
+    liveSnapCount++;
+    simRestoreState(payload.st, true);
+    simHistory = [];
+    simPushHistory();
+    const target = simTargetTick();
+    const steps = Math.min(60, Math.max(0, target - simTick));
+    for (let i = 0; i < steps; i++) {
+      simSavePrev();
+      simStep(true);
     }
-    f.turn = Math.min(1, f.turn + dt * 5);
-    f.tx = s.tx;
-    f.ty = s.ty;
-    if (typeof s.state === 'string') f.state = s.state;
-    f.asleep = f.state === 'sleep';
-    f.chew = Math.max(0, f.chew - dt);
-  }
-
-  function liveFollowFoods(dt) {
-    if (!liveFollowing) return;
-    foods.forEach(function (p) {
-      if (typeof p.liveX !== 'number') return;
-      const k = 1 - Math.exp(-dt / LIVE_EASE);
-      p.x += (p.liveX - p.x) * k;
-      p.y += (p.liveY - p.y) * k;
-    });
-  }
-
-  function liveQuickSync(pushSoon) {
-    if (!syncActive()) return;
-    if (pushSoon) {
-      clearTimeout(livePushTimer);
-      livePushTimer = setTimeout(function () {
-        livePushTimer = null;
-        if (syncActive() && syncInfo.dirty) syncNow('live');
-      }, 700);
-    }
-    clearTimeout(livePullTimer);
-    livePullTimer = setTimeout(function () {
-      livePullTimer = null;
-      if (syncActive() && !document.hidden) syncNow('live');
-    }, pushSoon ? 1600 : 1400);
-  }
-
-  function liveNoteLocalChange() {
-    if (!liveReady() || liveApplying) return;
-    liveQuickSync(true);
-  }
-
-  function liveFishSummary() {
-    return fish.map(function (f) {
-      return {
-        id: f.id, name: f.name, color: f.color, sex: f.sex,
-        trait: f.trait, trait2: f.trait2 || '',
-        birthAt: f.birthAt, motherId: f.motherId, fatherId: f.fatherId,
-        sizeMm: f.sizeMm
-      };
-    });
-  }
-
-  function liveBroadcastSettings() {
-    if (!syncActive()) return;
-    const id = randomToken();
-    liveRemember(id);
-    liveBroadcast('settings', {
-      id: id,
-      at: Date.now(),
-      fish: liveFishSummary(),
-      allowBabies: allowBabies,
-      tombs: shareMeta ? shareMeta.tombs : {},
-      fishAt: shareMeta ? shareMeta.fishAt : {}
-    });
-    liveNoteLocalChange();
-  }
-
-  function liveBroadcastBirth(babies) {
-    if (!syncActive() || !babies.length) return;
-    const id = randomToken();
-    liveRemember(id);
-    liveBroadcast('birth', { id: id, at: Date.now(), fish: babies.map(function (f) {
-      return {
-        id: f.id, name: f.name, color: f.color, sex: f.sex,
-        trait: f.trait, trait2: f.trait2 || '', birthAt: f.birthAt,
-        motherId: f.motherId, fatherId: f.fatherId, sizeMm: f.sizeMm
-      };
-    }) });
-    liveNoteLocalChange();
-  }
-
-  function liveApplyFishFields(saved) {
-    if (!saved || typeof saved.id !== 'number') return null;
-    let f = fish.filter(function (o) { return o.id === saved.id; })[0];
-    if (!f) {
-      if (fish.length >= MAX_FISH) return null;
-      f = makeFish(fish.length, saved.id);
-      if (typeof saved.birthAt === 'number') f.birthAt = saved.birthAt;
-      if (typeof saved.sizeMm === 'number') f.sizeMm = saved.sizeMm;
-      f.motherId = validFishId(saved.motherId) ? saved.motherId : null;
-      f.fatherId = validFishId(saved.fatherId) ? saved.fatherId : null;
-      fish.push(f);
-      if (W) placeFish(f, fish.length - 1);
-    }
-    if (typeof saved.name === 'string') f.name = cleanName(saved.name, fish.indexOf(f));
-    if (typeof saved.color === 'string') f.color = validColor(saved.color, fish.indexOf(f));
-    if (saved.sex === 'male' || saved.sex === 'female') f.sex = saved.sex;
-    if (validTrait(saved.trait)) {
-      f.trait = saved.trait;
-      f.trait2 = validTrait(saved.trait2) && saved.trait2 !== saved.trait ? saved.trait2 : '';
-    }
-    return f;
-  }
-
-  function liveApplySettings(payload) {
-    if (!payload || !liveRemember(payload.id)) return;
-    liveApplying = true;
-    try {
-      const ids = {};
-      (payload.fish || []).forEach(function (saved) {
-        const f = liveApplyFishFields(saved);
-        if (f) ids[f.id] = true;
-      });
-      if (Array.isArray(payload.fish)) {
-        const removed = fish.filter(function (f) { return !ids[f.id]; });
-        removed.forEach(function (f) {
-          archiveFish(f, payload.at || Date.now());
-          if (!shareMeta) shareMeta = newShareMeta();
-          shareMeta.tombs[f.id] = Math.max(shareMeta.tombs[f.id] || 0, payload.at || Date.now());
-        });
-        if (removed.length) {
-          fish.splice.apply(fish, [0, fish.length].concat(fish.filter(function (f) { return ids[f.id]; })));
-        }
-      }
-      if (payload.fishAt && shareMeta) {
-        Object.keys(payload.fishAt).forEach(function (id) {
-          shareMeta.fishAt[id] = Math.max(shareMeta.fishAt[id] || 0, payload.fishAt[id]);
-        });
-      }
-      if (typeof payload.allowBabies === 'boolean') allowBabies = payload.allowBabies;
-      updateHUD();
-      save();
-    } finally {
-      liveApplying = false;
-    }
-    liveQuickSync(false);
-  }
-
-  function liveApplyBirth(payload) {
-    if (!payload || !liveRemember(payload.id)) return;
-    liveApplying = true;
-    try {
-      (payload.fish || []).forEach(function (saved) { liveApplyFishFields(saved); });
-      updateHUD();
-      save();
-    } finally {
-      liveApplying = false;
-    }
-    liveQuickSync(false);
-  }
-
-  function liveApplyFood(payload) {
-    if (!payload || !liveRemember(payload.id)) return;
-    if (foods.some(function (p) { return p.sid === payload.id; })) return;
-    liveApplying = true;
-    try {
-      const x = clamp(Number(payload.x) || 0, 0, 1) * W;
-      const y = clamp(Number(payload.y) || 0, 0, 1) * H;
-      dropFood(x, y, payload.id);
-    } finally {
-      liveApplying = false;
-    }
-  }
-
-  function liveApplyEat(payload) {
-    if (!payload || !liveRemember(payload.id)) return;
-    liveApplying = true;
-    try {
-      const pellet = foods.filter(function (p) { return p.sid === payload.pellet; })[0];
-      if (pellet) {
-        const index = foods.indexOf(pellet);
-        if (index !== -1) foods.splice(index, 1);
-        fish.forEach(function (f) { if (f.food === pellet) f.food = null; });
-      }
-      const f = fish.filter(function (o) { return o.id === payload.fish; })[0];
-      const already = shareMeta && shareMeta.events.some(function (e) { return e.id === payload.id; });
-      if (f && !already) {
-        const now = Date.now();
-        const overfed = f.full + CONFIG.foodFullness > 100;
-        const wasVeryHungry = f.full < 25;
-        journalFeeding(f, now, wasVeryHungry);
-        recordMeal(f, now, wasVeryHungry, overfed);
-        f.full = clamp(f.full + CONFIG.foodFullness, 0, 100);
-        f.happy = clamp(f.happy + (overfed ? -(CONFIG.overfeedHappiness + traitStrength(f, 'greedy')) : CONFIG.foodHappiness), 0, 100);
-        f.eaten += 1;
-        if (!shareMeta) shareMeta = newShareMeta();
-        shareMeta.events.push({ id: payload.id, k: 'feed', t: typeof payload.t === 'number' ? payload.t : now, f: f.id, a: payload.night ? 1 : 0 });
-        f.chew = 0.35;
-        effects.push({
-          x: f.x, y: drawY(f) - fishSize * 0.6,
-          text: overfed ? 'too full!' : '<3',
-          color: overfed ? CONFIG.colors.food : f.color,
-          life: 1.5
-        });
-        save();
-        updateHUD();
-      }
-    } finally {
-      liveApplying = false;
-    }
-    liveQuickSync(false);
-  }
-
-  function liveApplyClean(payload) {
-    if (!payload || !liveRemember(payload.id)) return;
-    liveApplying = true;
-    try {
-      const already = shareMeta && shareMeta.events.some(function (e) { return e.id === payload.id; });
-      water = 100;
-      waterFrom = 0;
-      foods = [];
-      cleaningTime = CLEANING_DURATION;
-      fish.forEach(function (f) { f.food = null; });
-      if (!already) {
-        if (!shareMeta) shareMeta = newShareMeta();
-        shareMeta.events.push({ id: payload.id, k: 'clean', t: typeof payload.t === 'number' ? payload.t : Date.now(), f: -1, a: 0 });
-      }
-      save();
-      updateHUD();
-    } finally {
-      liveApplying = false;
-    }
-    liveQuickSync(false);
+    if (steps === 0) simSavePrev();
+    updateHUD();
+    render(0);
   }
 
   function liveOnBroadcast(payload) {
     if (!payload) return;
     const name = payload.event;
     const body = payload.payload;
-    if (name === 'snap') liveReceiveSnap(body);
-    else if (name === 'food') liveApplyFood(body);
-    else if (name === 'eat') liveApplyEat(body);
-    else if (name === 'clean') liveApplyClean(body);
-    else if (name === 'settings') liveApplySettings(body);
-    else if (name === 'birth') liveApplyBirth(body);
+    if (name === 'inp') {
+      if (body && body.from !== liveDeviceId()) simReceiveInput(body);
+    } else if (name === 'hash') {
+      liveCheckHash(body);
+    } else if (name === 'snap') {
+      liveReceiveSnap(body);
+    } else if (name === 'req_snap') {
+      if (body && (!body.to || body.to === liveDeviceId()) && liveLeader === liveDeviceId()) {
+        liveSendSnapSoon();
+      }
+    } else if (name === 'ping') {
+      if (body && body.from && (!body.to || body.to === liveDeviceId()) && liveLeader === liveDeviceId()) {
+        liveBroadcast('pong', { to: body.from, t0: body.t0, t1: liveServerNow() });
+      }
+    } else if (name === 'pong') {
+      if (body && body.to === liveDeviceId() && typeof body.t0 === 'number' && typeof body.t1 === 'number') {
+        const rtt = Math.max(0, Date.now() - body.t0);
+        if (rtt <= liveBestRtt + 40) {
+          liveBestRtt = Math.min(liveBestRtt, rtt);
+          const sample = body.t1 + rtt / 2 - Date.now();
+          liveServerOffset = liveBestRtt === rtt ? sample : liveServerOffset * 0.7 + sample * 0.3;
+        }
+      }
+    }
   }
 
   function liveHandleMessage(raw) {
@@ -6224,8 +6000,15 @@
       if (msg.payload && msg.payload.status === 'ok') {
         liveJoined = true;
         liveBackoff = 1000;
+        if (liveDroppedUnexpected) {
+          liveDroppedUnexpected = false;
+          if (syncActive()) syncNow('reconnect');
+        }
         liveTrack();
-        liveScheduleSnapshots();
+        clearInterval(livePingTimer);
+        livePingTimer = setInterval(function () {
+          if (!document.hidden) livePingLeader();
+        }, 30000);
         renderLiveStatus();
       } else {
         liveJoined = false;
@@ -6240,15 +6023,17 @@
     if (clearWanted) liveWanted = false;
     clearTimeout(liveReconnect);
     liveReconnect = null;
+    clearTimeout(liveSnapDebounce);
+    liveSnapDebounce = null;
     clearInterval(liveHeartbeat);
     liveHeartbeat = null;
-    clearInterval(liveSnapTimer);
-    liveSnapTimer = null;
+    clearInterval(livePingTimer);
+    livePingTimer = null;
     liveJoined = false;
     liveFollowing = false;
     liveLeader = '';
     livePresence = {};
-    livePoses = {};
+    livePendingHash = null;
     const socket = liveSocket;
     liveSocket = null;
     if (socket) {
@@ -6314,12 +6099,16 @@
       };
       socket.onclose = function () {
         if (liveSocket !== socket) return;
+        const wasJoined = liveJoined;
         liveSocket = null;
         liveJoined = false;
         liveFollowing = false;
         liveLeader = '';
         clearInterval(liveHeartbeat);
         liveHeartbeat = null;
+        clearInterval(livePingTimer);
+        livePingTimer = null;
+        if (wasJoined && liveWanted && !document.hidden) liveDroppedUnexpected = true;
         renderLiveStatus();
         liveScheduleReconnect();
       };
@@ -6363,13 +6152,6 @@
       }
     }
     if (dot) dot.hidden = !(liveReady() && count >= 1 && syncActive());
-  }
-
-  function liveAfterLocalFood(p) {
-    if (!p.sid) p.sid = randomToken();
-    if (liveApplying || !liveReady()) return;
-    liveRemember(p.sid);
-    liveBroadcast('food', { id: p.sid, x: W ? p.x / W : 0, y: H ? p.y / H : 0, t: p.bornAt });
   }
 
   // ---- Aquarium sound (this phone only) -----------------------------------
