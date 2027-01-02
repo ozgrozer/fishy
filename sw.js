@@ -10,6 +10,8 @@ const ASSETS = [
   'index.html',
   'manifest.webmanifest',
   'apple-touch-icon.png',
+  'apple-touch-icon-precomposed.png',
+  'og.png',
   'icon-192.png',
   'icon-512.png'
 ].map(function (path) { return new URL(path, SCOPE).href; });
