@@ -27,4 +27,21 @@ The iPhone does not keep the game running while it is closed or the phone is off
 
 Fishy needs no dependencies or build step. Serve all files in this repository together over HTTPS, for example with GitHub Pages, to enable offline use.
 
+## Shared tank
+
+Two phones can share one tank. On the phone that has the tank you want to keep, open settings, scroll to **shared tank**, and tap **[share this tank]**. Fishy uploads that tank and shows a code such as `FISH-XXXXXXXX`. On the other phone, open settings, tap **[join a tank]**, enter the code, and confirm. Joining replaces the fish on that phone, but a backup is saved first, and **[restore previous tank]** brings them back later. After that, feeding, cleaning, renaming, and new babies sync between the phones. Each phone keeps working offline and syncs again when it is back online. If both phones made changes while offline, the changes are merged: feeds from both phones count, and the most recent rename of each fish is kept. **[leave shared tank]** stops syncing and keeps the current fish on that phone.
+
+Sharing stays off until someone taps **[share this tank]** or **[join a tank]**, so existing tanks are not changed by this feature.
+
+### Using your own sync server
+
+By default, shared tanks are stored in the sync server built into this copy of fishy. To use your own free Supabase project instead:
+
+1. Create a project at https://supabase.com/.
+2. Open the **SQL editor**, paste the contents of [`supabase/schema.sql`](supabase/schema.sql), and run it.
+3. In the project's API settings, copy the project URL and the publishable key (or the legacy anon key).
+4. In fishy, open settings, tap **[advanced: sync server]**, paste the URL and key, and tap **[use this server]**. Do this on every phone that should share the tank, before sharing or joining.
+
+The database table is private. Phones can only read or update a tank through the `create_tank`, `get_tank`, and `put_tank` functions, and only if they know its code.
+
 Play at https://ozgrozer.github.io/fishy/
