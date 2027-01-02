@@ -3916,6 +3916,7 @@
   let audioWaterGain = null;
   let audioNoise = null;
   let audioVoices = [];
+  let audioFadingVoices = [];
   let audioMixClock = 1;
   let audioFadeUntil = 0;
   let audioLast = {};
@@ -3950,19 +3951,22 @@
 
     // One reusable buffer of softened noise, crossfaded at its loop boundary.
     const length = Math.floor(ctx.sampleRate * 3);
+    const overlap = Math.floor(ctx.sampleRate * 0.05);
     audioNoise = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = audioNoise.getChannelData(0);
+    const tail = new Float32Array(overlap);
     let brown = 0;
-    for (let i = 0; i < length; i++) {
+    for (let i = 0; i < length + overlap; i++) {
       const white = Math.random() * 2 - 1;
       brown = (brown + 0.035 * white) / 1.035;
-      data[i] = brown * 2.8 + white * 0.18;
+      const sample = brown * 2.8 + white * 0.18;
+      if (i < length) data[i] = sample;
+      else tail[i - length] = sample;
     }
-    const overlap = Math.floor(ctx.sampleRate * 0.05);
+    // Continue the end of the buffer into its beginning when the noise loops.
     for (let i = 0; i < overlap; i++) {
       const t = i / overlap;
-      const end = length - overlap + i;
-      data[end] = data[end] * (1 - t) + data[i] * t;
+      data[i] = tail[i] * (1 - t) + data[i] * t;
     }
 
     const waterNoise = ctx.createBufferSource();
@@ -4080,9 +4084,14 @@
   }
 
   function releaseAudioVoice(voice) {
-    const index = audioVoices.indexOf(voice);
+    let list = audioVoices;
+    let index = list.indexOf(voice);
+    if (index === -1) {
+      list = audioFadingVoices;
+      index = list.indexOf(voice);
+    }
     if (index === -1) return;
-    audioVoices.splice(index, 1);
+    list.splice(index, 1);
     voice.source.onended = null;
     voice.nodes.forEach(function (node) {
       try { node.disconnect(); } catch (e) {}
@@ -4093,7 +4102,7 @@
     if (!audio) return;
     clearTimeout(audioStopTimer);
     audioCleanBursts = 0;
-    audioVoices.slice().forEach(function (voice) {
+    audioVoices.concat(audioFadingVoices).forEach(function (voice) {
       if (immediate) {
         try { voice.source.stop(); } catch (e) {}
         releaseAudioVoice(voice);
@@ -4102,7 +4111,7 @@
     function suspend() {
       audioStopTimer = null;
       if (soundEnabled && !document.hidden) return;
-      audioVoices.slice().forEach(function (voice) {
+      audioVoices.concat(audioFadingVoices).forEach(function (voice) {
         try { voice.source.stop(); } catch (e) {}
         releaseAudioVoice(voice);
       });
@@ -4153,6 +4162,28 @@
       const voice = audioVoices[i];
       if (voice.end !== undefined && now > voice.end + 0.25) releaseAudioVoice(voice);
     }
+    for (let i = audioFadingVoices.length - 1; i >= 0; i--) {
+      const voice = audioFadingVoices[i];
+      if (now > voice.end + 0.25) releaseAudioVoice(voice);
+    }
+  }
+
+  function fadeOutAudioVoice(voice) {
+    const current = audio.currentTime;
+    const value = voice.level(current);
+    const fadeTime = Math.min(0.02, Math.max(0.005, voice.end - current - 0.005));
+    // Anchor slightly in the future so older browsers schedule the fade reliably.
+    const begin = current + 0.003;
+    const end = begin + fadeTime;
+    voice.gain.gain.cancelScheduledValues(current);
+    voice.gain.gain.setValueAtTime(value, current);
+    voice.gain.gain.setValueAtTime(voice.level(begin), begin);
+    voice.gain.gain.linearRampToValueAtTime(0, end);
+    voice.source.stop(end + 0.003);
+    audioVoices.splice(audioVoices.indexOf(voice), 1);
+    voice.end = end + 0.003;
+    audioFadingVoices.push(voice);
+    return end + 0.005;
   }
 
   function connectAudioPan(x, nodes, gain) {
@@ -4184,18 +4215,23 @@
     if (!audioReady()) return false;
     cleanFinishedAudioVoices();
     options = options || {};
+    let earliest = audio.currentTime + 0.02;
+    // Keep replacement voices after any short fade caused by voice stealing.
+    for (let i = 0; i < audioFadingVoices.length; i++) {
+      earliest = Math.max(earliest, audioFadingVoices[i].end + 0.002);
+    }
     if (audioVoices.length >= AUDIO_MAX_VOICES) {
-      if (!options.important) return false;
+      if (!options.important || audioFadingVoices.length > 0) return false;
       let victim = null;
       for (let i = 0; i < audioVoices.length; i++) {
         if (!audioVoices[i].important) { victim = audioVoices[i]; break; }
       }
       if (!victim) return false;
-      try { victim.source.stop(); } catch (e) {}
-      releaseAudioVoice(victim);
+      try { earliest = Math.max(earliest, fadeOutAudioVoice(victim)); }
+      catch (e) { return false; }
     }
     // Give older iOS audio rendering a little time before starting the voice.
-    const now = audio.currentTime + 0.02 + (options.delay || 0);
+    const now = earliest + (options.delay || 0);
     let source = null;
     const nodes = [];
     try {
@@ -4225,19 +4261,35 @@
         nodes.push(filter);
       }
       const gain = audio.createGain();
-      gain.gain.value = 0.0001;
-      gain.gain.setValueAtTime(0.0001, audio.currentTime);
-      gain.gain.setValueAtTime(0.0001, now);
-      const attack = Math.min(duration * 0.3, options.attack || 0.012);
+      gain.gain.value = 0;
+      gain.gain.setValueAtTime(0, audio.currentTime);
+      gain.gain.setValueAtTime(0, now);
+      const attack = Math.min(duration * 0.3, Math.max(0.012, options.attack || 0.012));
+      const release = Math.min(0.015, duration * 0.15);
+      const releaseStart = duration - release;
+      function level(time) {
+        const t = time - now;
+        if (t <= 0 || t >= duration) return 0;
+        if (t < attack) return volume * t / attack;
+        if (options.smooth) return volume * (1 - (t - attack) / (duration - attack));
+        const decay = function (x) {
+          return volume * Math.pow(0.0001 / volume, Math.min(1, (x - attack) / (duration - attack)));
+        };
+        if (t < releaseStart) return decay(t);
+        return decay(releaseStart) * (duration - t) / release;
+      }
       gain.gain.linearRampToValueAtTime(volume, now + attack);
-      if (options.smooth) gain.gain.linearRampToValueAtTime(0.0001, now + duration);
-      else gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      if (options.smooth) gain.gain.linearRampToValueAtTime(0, now + duration);
+      else {
+        gain.gain.exponentialRampToValueAtTime(level(now + releaseStart), now + releaseStart);
+        gain.gain.linearRampToValueAtTime(0, now + duration);
+      }
       last.connect(gain);
       last = gain;
       nodes.push(gain);
       last = connectAudioPan(x, nodes, gain);
       last.connect(audioEffects);
-      const voice = { source: source, nodes: nodes, end: now + duration + 0.03, important: !!options.important, type: options.type || '' };
+      const voice = { source: source, nodes: nodes, gain: gain, level: level, end: now + duration + 0.03, important: !!options.important, type: options.type || '' };
       audioVoices.push(voice);
       source.onended = function () { releaseAudioVoice(voice); };
       if (kind === 'noise') source.start(now, Math.random() * 0.8);
