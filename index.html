@@ -834,7 +834,7 @@
     showSky = data.showSky === true;
     useRealWeather = data.useRealWeather === true;
     if (data.realWeather && typeof data.realWeather.code === 'number' && typeof data.realWeather.time === 'number') {
-      realWeather = { code: data.realWeather.code, at: data.realWeather.time };
+      realWeather = { code: data.realWeather.code, time: data.realWeather.time };
     }
     babyNoticeUntil = typeof data.babyNoticeUntil === 'number' && isFinite(data.babyNoticeUntil)
       ? data.babyNoticeUntil : 0;
