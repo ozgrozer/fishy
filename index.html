@@ -331,6 +331,7 @@
       .fish-meta { font-size: 12px; line-height: 16px; }
       .swatch { height: 40px; }
       #add-fish { font-size: 15px; }
+      .fish-stats, .history-section { font-size: 15px; }
       .list-tools { padding-top: 12px; font-size: 14px; }
     }
     .help { color: #8faeae; font-size: 12px; line-height: 1.4; margin: 10px 0; }
@@ -375,6 +376,15 @@
     .history-section { font-size: 12px; line-height: 1.45; min-width: 0; }
     .history-section summary { color: #55d6e8; cursor: pointer; padding: 6px 0; min-height: 30px; box-sizing: border-box; }
     .history-scroll { padding: 4px 2px; box-sizing: border-box; width: 100%; }
+    .fish-stats { margin: 0 0 10px; }
+    .fish-stats details { border: 1px dashed #234b50; padding: 4px 8px; margin: 0 0 6px; }
+    .fish-stats summary { color: #55d6e8; cursor: pointer; padding: 4px 0; }
+    .fish-stats .stat-row { display: flex; justify-content: space-between; gap: 8px; padding: 1px 0; }
+    .fish-stats .stat-k { color: #55d6e8; }
+    .fish-stats .stat-v { color: #7ee787; text-align: right; }
+    .fish-stats .stat-note { color: #a9bdbd; margin: 4px 0; }
+    .fish-stats .stat-tip { color: #f2f0e8; margin: 2px 0; }
+    .fish-stats h3 { color: #55d6e8; font-size: inherit; font-weight: normal; margin: 8px 0 4px; }
     .family-line { padding: 2px 0; overflow-wrap: anywhere; word-wrap: break-word; color: #a9bdbd; }
     .family-removed { color: #8faeae; }
     .history-empty { color: #8faeae; margin: 4px 0; }
@@ -487,6 +497,7 @@
        </section>
        <section id="panel-family" class="settings-panel" role="tabpanel" aria-labelledby="tab-family" hidden>
         <section class="history-section" id="family-section">
+          <div id="fish-stats" class="fish-stats"></div>
           <div id="family-tree" class="history-scroll"></div>
         </section>
        </section>
@@ -4328,7 +4339,235 @@
     return span;
   }
 
+  function statClock(t) {
+    const d = new Date(t);
+    return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+  }
+
+  function statWhen(t) {
+    if (!t) return 'none yet';
+    const d = new Date(t);
+    const today = new Date();
+    const same = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+    return (same ? 'today ' : (d.getMonth() + 1) + '/' + d.getDate() + ' ') + statClock(t);
+  }
+
+  function statSigned(n) {
+    const v = Math.round(n * 100) / 100;
+    return (v > 0 ? '+' : '') + v.toFixed(2) + '/h';
+  }
+
+  function usualMealTimes(f) {
+    const meals = (f.meals || []).slice().sort(function (a, b) { return a - b; });
+    const groups = [];
+    meals.forEach(function (t) {
+      const m = clockMinutes(t);
+      let found = null;
+      groups.forEach(function (g) {
+        const diff = Math.abs(g.minute - m);
+        if (Math.min(diff, 1440 - diff) <= 120) found = g;
+      });
+      if (found) {
+        found.count++;
+        found.minute = m;
+      } else {
+        groups.push({ minute: m, count: 1, sample: t });
+      }
+    });
+    return groups.filter(function (g) { return g.count >= 2; }).map(function (g) {
+      return ('0' + Math.floor(g.minute / 60)).slice(-2) + ':' + ('0' + (g.minute % 60)).slice(-2);
+    });
+  }
+
+  function lastMealTiming(f) {
+    const meals = (f.meals || []).slice().sort(function (a, b) { return a - b; });
+    if (!meals.length) return { text: 'no meal recorded yet', change: 0 };
+    const at = meals[meals.length - 1];
+    const earlier = meals.slice(0, -1);
+    const lastFed = earlier.length ? earlier[earlier.length - 1] : at;
+    const gap = (at - lastFed) / 3600000;
+    const recent = earlier.filter(function (t) { return at - t < 24 * 3600000 && t <= at; });
+    if (recent.length >= 3) return { text: 'already 3 meals in the previous 24h, -2', change: -2 };
+    const current = clockMinutes(at);
+    const usual = earlier.slice(-6).some(function (t) {
+      if (at - t < 12 * 3600000) return false;
+      const difference = Math.abs(current - clockMinutes(t));
+      return Math.min(difference, 1440 - difference) <= 120;
+    });
+    if (gap > CONFIG.missedMealHours) return { text: 'more than 30h after the previous meal, -2', change: -2 };
+    if (usual) return { text: 'within 2h of a usual meal time, +3', change: 3 };
+    if (earlier.length === 0) return { text: 'first recorded meal, +1', change: 1 };
+    if (earlier.some(function (t) { return at - t >= 12 * 3600000; })) return { text: 'not near a usual meal time, -1', change: -1 };
+    return { text: 'no timing bonus or penalty', change: 0 };
+  }
+
+  function happinessFactors(f) {
+    const now = Date.now();
+    const night = isNight();
+    const sleeping = night && f.state === 'sleep' && f.asleep;
+    const rows = [];
+    if (fish.length > 1) {
+      rows.push({ key: 'company', value: fish.length + ' fish', effect: CONFIG.companyPerHour * (1 + traitStrength(f, 'social')), weak: false });
+    } else {
+      rows.push({ key: 'company', value: 'alone', effect: -CONFIG.lonelyPerHour, weak: true });
+    }
+    if (sleeping) {
+      const hungry = f.full < 25;
+      rows.push({ key: 'sleep', value: hungry ? 'asleep, but hungry' : 'asleep at night', effect: CONFIG.sleepHappinessPerHour * (hungry ? 0.5 : 1), weak: hungry });
+    } else {
+      rows.push({ key: 'awake', value: night ? 'night, not asleep' : 'daytime', effect: -CONFIG.awakeHappinessPerHour, weak: night });
+    }
+    const dirt = waterDirt();
+    rows.push({ key: 'water', value: Math.round(water) + '%', effect: -dirt * CONFIG.dirtyWaterPerHour, weak: water < 50 });
+    rows.push({ key: 'fullness', value: Math.round(f.full) + '%', effect: f.full < 25 ? -CONFIG.hungryHappinessPerHour : 0, weak: f.full < 25 });
+    const sinceMeal = f.lastFed ? (now - f.lastFed) / 3600000 : 0;
+    const missed = f.lastFed && sinceMeal > CONFIG.missedMealHours;
+    rows.push({ key: 'meal gap', value: f.lastFed ? Math.round(sinceMeal) + 'h since last meal' : 'unknown', effect: missed ? -CONFIG.missedMealPerHour : 0, weak: !!missed });
+    const day = new Date();
+    const dayKey = day.getFullYear() + '-' + (day.getMonth() + 1) + '-' + day.getDate();
+    const play = f.activityDay === dayKey ? (f.activityGain || 0) : 0;
+    rows.push({ key: 'play today', value: (Math.round(play * 10) / 10) + ' of 8', effect: 0, weak: play < 2, play: true });
+    return rows;
+  }
+
+  function happinessTips(f, rows) {
+    const tips = [];
+    rows.forEach(function (row) {
+      if (!row.weak) return;
+      if (row.key === 'water') tips.push('Clean the water. Below 50% it lowers happiness, faster as it gets dirtier.');
+      else if (row.key === 'fullness') tips.push('Feed this fish. Below 25% fullness, happiness drops by 1.2 per hour.');
+      else if (row.key === 'meal gap') tips.push('Feed sooner. After 30h without a meal, happiness drops by 1 per hour.');
+      else if (row.key === 'company') tips.push('A fish alone loses 0.5 happiness per hour. Company adds a little.');
+      else if (row.key === 'awake') tips.push('Do not tap or feed at night. Waking a sleeping fish costs 2 happiness.');
+      else if (row.key === 'sleep') tips.push('A hungry fish sleeps less well. Feed during the day.');
+      else if (row.key === 'play today') tips.push('Let the fish play with each other. Play and nearby company add happiness, up to 8 per day.');
+    });
+    const timing = lastMealTiming(f);
+    if (timing.change < 0) tips.push('Feed at the usual times. A meal within 2h of a usual time adds 3 happiness.');
+    if (f.full > 80) tips.push('Skip extra pellets while fullness is above 80. The next pellet counts as overfeeding and lowers happiness.');
+    if (!tips.length) tips.push('Keep two daytime meals near the usual times, and keep the water clean.');
+    return tips.slice(0, 3);
+  }
+
+  function breedingLines(f) {
+    const lines = [];
+    const adult = stageIndex(f) >= 3;
+    lines.push((adult ? 'yes' : 'no') + ' · adult stage');
+    lines.push((f.happy >= 60 ? 'yes' : 'no') + ' · happy at least 60');
+    lines.push((f.full >= 35 ? 'yes' : 'no') + ' · fullness at least 35');
+    if (f.sex === 'female') {
+      lines.push((water >= 45 ? 'yes' : 'no') + ' · water at least 45');
+      lines.push((allowBabies ? 'yes' : 'no') + ' · babies allowed');
+      lines.push((f.pregnantAt ? 'no' : 'yes') + ' · not already pregnant');
+      const rested = !f.lastBirthAt || Date.now() >= f.lastBirthAt + 7 * DAY_MS;
+      lines.push((rested ? 'yes' : 'no') + ' · 7 days since last birth');
+      lines.push((fish.length < MAX_FISH ? 'yes' : 'no') + ' · tank has room');
+      const male = fish.some(function (o) { return o !== f && o.sex === 'male' && adultBreeder(o); });
+      lines.push((male ? 'yes' : 'no') + ' · adult male ready');
+    } else {
+      lines.push((adultBreeder(f) ? 'yes' : 'no') + ' · ready as a breeding male');
+    }
+    return lines;
+  }
+
+  function addStatRow(parent, key, value) {
+    const row = document.createElement('div');
+    row.className = 'stat-row';
+    const k = document.createElement('span');
+    k.className = 'stat-k';
+    k.textContent = key;
+    const v = document.createElement('span');
+    v.className = 'stat-v';
+    v.textContent = value;
+    row.appendChild(k);
+    row.appendChild(v);
+    parent.appendChild(row);
+  }
+
+  function renderFishStats() {
+    const root = document.getElementById('fish-stats');
+    if (!root) return;
+    const open = {};
+    Array.prototype.forEach.call(root.querySelectorAll('details'), function (d) {
+      if (d.open) open[d.getAttribute('data-id')] = true;
+    });
+    root.textContent = '';
+    const guide = document.createElement('div');
+    guide.className = 'stat-note';
+    const learned = [];
+    fish.forEach(function (f) {
+      usualMealTimes(f).forEach(function (t) {
+        if (learned.indexOf(t) === -1) learned.push(t);
+      });
+    });
+    learned.sort();
+    let times = '12:00 and 18:00';
+    if (learned.length) times = learned.join(', ');
+    guide.textContent = 'Feeding guide: lights are on from 07:00 to 22:00. A meal within 2h of a usual time adds 3 happiness, if that earlier meal was at least 12h ago. At most 3 rewarded meals count in 24h; more costs 2. Pellets within 30 min count as one meal. Fullness falls 3.5 per hour, slower while resting. Each pellet adds 20 fullness. Two meals a day, such as ' + times + ', fit this. Give 2-3 pellets, and stop before fullness would pass 100. A pellet is overfeeding when fullness is already above 80.';
+    root.appendChild(guide);
+
+    fish.forEach(function (f) {
+      const details = document.createElement('details');
+      details.setAttribute('data-id', String(f.id));
+      if (open[String(f.id)]) details.open = true;
+      const summary = document.createElement('summary');
+      summary.textContent = f.name + ' · fullness ' + Math.round(f.full) + '% · happy ' + Math.round(f.happy) + '%';
+      summary.style.color = f.color;
+      details.appendChild(summary);
+
+      addStatRow(details, 'fullness', Math.round(f.full) + '%');
+      addStatRow(details, 'happy', Math.round(f.happy) + '%');
+      addStatRow(details, 'water', Math.round(water) + '%');
+      addStatRow(details, 'age', ageText(f));
+      addStatRow(details, 'size', (Math.round(f.sizeMm * 10) / 10) + ' mm');
+      addStatRow(details, 'stage', stageName(f));
+      addStatRow(details, 'personality', traitLabel(f));
+      addStatRow(details, 'last meal', (f.meals && f.meals.length) ? statWhen(f.lastFed) : 'no meal recorded');
+      const today = new Date();
+      const mealsToday = (f.meals || []).filter(function (t) {
+        const d = new Date(t);
+        return d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+      }).length;
+      addStatRow(details, 'meals today', String(mealsToday));
+      const usual = usualMealTimes(f);
+      addStatRow(details, 'usual meals', usual.length ? usual.join(', ') : 'not learned yet');
+
+      const why = document.createElement('p');
+      why.className = 'stat-note';
+      why.textContent = 'why happy is ' + Math.round(f.happy) + '%';
+      details.appendChild(why);
+      const rows = happinessFactors(f);
+      rows.forEach(function (row) {
+        const effect = row.play ? 'bonus, max 8/day' : statSigned(row.effect);
+        addStatRow(details, row.key, row.value + ' · ' + effect);
+      });
+      const timing = lastMealTiming(f);
+      addStatRow(details, 'last meal timing', timing.text);
+
+      happinessTips(f, rows).forEach(function (tip) {
+        const p = document.createElement('p');
+        p.className = 'stat-tip';
+        p.textContent = '- ' + tip;
+        details.appendChild(p);
+      });
+
+      if (stageIndex(f) >= 3) {
+        const h = document.createElement('h3');
+        h.textContent = 'breeding readiness';
+        details.appendChild(h);
+        breedingLines(f).forEach(function (line) {
+          const p = document.createElement('p');
+          p.className = 'stat-note';
+          p.textContent = line;
+          details.appendChild(p);
+        });
+      }
+      root.appendChild(details);
+    });
+  }
+
   function renderFamily() {
+    renderFishStats();
     const root = document.getElementById('family-tree');
     root.textContent = '';
     const scroll = root.scrollTop;
