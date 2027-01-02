@@ -3920,6 +3920,7 @@
   let audioMixClock = 1;
   let audioFadeUntil = 0;
   let audioLast = {};
+  let audioNextBubble = 0;
   let audioCleanBursts = 0;
   let audioCleanClock = 0;
   let audioResumePending = false;
@@ -4314,22 +4315,22 @@
 
   function soundBubble(b) {
     if (!audioReady()) return;
+    const now = Date.now();
+    if (audioLast.bubble && now < audioNextBubble && now >= audioLast.bubble) return;
     const night = lightLevel() < 0.35;
-    if (!audioThrottleCheck('bubble', night ? 1100 : 240)) return;
-    if (night && Math.random() < 0.55) {
-      audioThrottle('bubble', 1100);
-      return;
-    }
+    if (Math.random() < (night ? 0.65 : 0.3)) return;
     if (audioVoices.length >= 5) return;
-    audioThrottle('bubble', night ? 1100 : 240);
     const size = clamp((b.size - 0.55) / 0.3, 0, 1);
     const murk = clamp((100 - water) / 100, 0, 1);
-    const base = (450 + (1 - size) * 180 + clamp(1 - b.y / Math.max(1, H), 0, 1) * 70) * (1 - 0.12 * murk);
-    audioVoice('sine', b.x, base, base * 1.6, 0.12 + size * 0.06, 0.205 + size * 0.02, { type: 'bubble', attack: 0.015 });
-  }
-
-  function audioThrottleCheck(name, interval) {
-    return !audioLast[name] || Date.now() - audioLast[name] >= interval || Date.now() < audioLast[name];
+    const base = (300 + (1 - size) * 90 + clamp(1 - b.y / Math.max(1, H), 0, 1) * 30) *
+      rand(0.82, 1.18) * (1 - 0.12 * murk);
+    const end = Math.min(620, base * rand(1.2, 1.4));
+    // About 9 dB quieter than before, keeping bubbles as a soft background detail.
+    const volume = (0.205 + size * 0.02) * 0.355;
+    if (audioVoice('sine', b.x, base, end, 0.14 + size * 0.06, volume, { type: 'bubble', attack: 0.025 })) {
+      audioLast.bubble = now;
+      audioNextBubble = now + (night ? rand(3500, 6000) : rand(1500, 3000));
+    }
   }
 
   function soundFood(x) {
