@@ -1382,6 +1382,7 @@
     if (!activeMoodCue && chosen) {
       const mood = moodOf(chosen);
       activeMoodCue = { fish: chosen, mood: mood, start: elapsed };
+      if (mood === 'joyful') soundHeart(chosen.x);
       chosen.lastMoodCue = elapsed;
       chosen.nextMoodCue = elapsed + moodCueDelay(mood);
     }
@@ -1838,6 +1839,7 @@
     }
 
     foods.push(p);
+    soundFood(p.x);
     changedSinceStart = true;
     save();
     if (isFull(winner) || queued(winner).length >= 2) {
@@ -1943,6 +1945,7 @@
     f.eaten += 1;
     noteShareEvent('feed', f.id, isNight());
     f.chew = 0.35;
+    soundEat(f.x);
     f.food = null;
     if (isNight()) f.nightAwake = 2;
 
@@ -1987,6 +1990,7 @@
     waterFrom = 0;
     foods = [];
     cleaningTime = CLEANING_DURATION;
+    soundClean();
     fish.forEach(function (f, i) {
       f.food = null;
       f.leader = false;
@@ -2019,6 +2023,7 @@
   function update(dt) {
     elapsed += dt;
     advanceStats();
+    updateAudio(dt);
     if (cleaningTime > 0) cleaningTime = Math.max(0, cleaningTime - dt);
 
     if (resumeFood) {
@@ -2060,6 +2065,10 @@
     bubbles = bubbles.filter(function (b) {
       b.y -= b.speed * (S / 18) * dt;
       b.x += Math.sin(elapsed * 1.3 + b.phase) * 6 * dt;
+      if (!b.sounded && b.y > S * 1.3 && b.y <= waterBottom() && audioReady()) {
+        b.sounded = true;
+        soundBubble(b);
+      }
       return b.y > S * 1.3;
     });
     effects = effects.filter(function (e) {
@@ -3908,6 +3917,7 @@
   let audioNoise = null;
   let audioVoices = [];
   let audioMixClock = 1;
+  let audioFadeUntil = 0;
   let audioLast = {};
   let audioCleanBursts = 0;
   let audioCleanClock = 0;
@@ -4027,6 +4037,7 @@
       }
       audioMixClock = 1;
       fadeAudio(0.16 + 0.14 * lightLevel(), 0.8);
+      audioFadeUntil = audio.currentTime + 0.8;
       updateAudioMix(1);
     } catch (e) {}
   }
@@ -4109,7 +4120,7 @@
     audioPumpFilter.frequency.setTargetAtTime(300 - 170 * murk - 30 * (1 - light), now, 0.8);
     audioWaterGain.gain.setTargetAtTime(0.12 + 0.10 * light, now, 0.8);
     audioEffects.gain.setTargetAtTime(0.65 + 0.35 * light, now, 0.8);
-    audioMaster.gain.setTargetAtTime(0.16 + 0.14 * light, now, 0.8);
+    if (now >= audioFadeUntil) audioMaster.gain.setTargetAtTime(0.16 + 0.14 * light, now, 0.8);
   }
 
   function audioVoice(kind, x, startFreq, endFreq, duration, volume, options) {
