@@ -1018,7 +1018,8 @@
       const longest = Math.min(7, fish.reduce(function (n, other) {
         return Math.max(n, other.name.length);
       }, 3));
-      const nameWidth = longest + 'ch';
+      // Leave room for bold glyphs and fractional-pixel rounding on Safari.
+      const nameWidth = 'calc(' + longest + 'ch + 0.25em + 1px)';
       if (p.name.style.width !== nameWidth) p.name.style.width = nameWidth;
       // Fixed columns keep every fish aligned while extra space is spread across the row.
       const columns = [
