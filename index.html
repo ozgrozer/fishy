@@ -6228,6 +6228,7 @@
   let audioPumpFilter = null;
   let audioWaterFilter = null;
   let audioWaterGain = null;
+  let audioBubbleGain = null;
   let audioNoise = null;
   let audioVoices = [];
   let audioFadingVoices = [];
@@ -6264,7 +6265,7 @@
     audioEffects.gain.value = 1;
     audioEffects.connect(audioMaster);
 
-    // One reusable buffer of softened noise, crossfaded at its loop boundary.
+    // One reusable buffer of softened noise, used by event sounds (plop, clean).
     const length = Math.floor(ctx.sampleRate * 3);
     const overlap = Math.floor(ctx.sampleRate * 0.05);
     audioNoise = ctx.createBuffer(1, length, ctx.sampleRate);
@@ -6278,72 +6279,81 @@
       if (i < length) data[i] = sample;
       else tail[i - length] = sample;
     }
-    // Continue the end of the buffer into its beginning when the noise loops.
     for (let i = 0; i < overlap; i++) {
       const t = i / overlap;
       data[i] = tail[i] * (1 - t) + data[i] * t;
     }
 
-    const waterNoise = ctx.createBufferSource();
-    waterNoise.buffer = audioNoise;
-    waterNoise.loop = true;
-    audioWaterFilter = ctx.createBiquadFilter();
-    audioWaterFilter.type = 'lowpass';
-    audioWaterFilter.frequency.value = 850;
-    audioWaterFilter.Q.value = 0.5;
-    audioWaterGain = ctx.createGain();
-    audioWaterGain.gain.value = 0.22;
     const ambience = ctx.createGain();
     ambience.gain.setValueAtTime(0.5, ctx.currentTime);
     ambience.connect(audioMaster);
-    waterNoise.connect(audioWaterFilter);
+
+    // Soft filter trickle: bright, steady water, not a sweeping low wind.
+    const trickleLen = Math.floor(ctx.sampleRate * 2);
+    const trickleBuf = ctx.createBuffer(1, trickleLen, ctx.sampleRate);
+    const trickleData = trickleBuf.getChannelData(0);
+    for (let i = 0; i < trickleLen; i++) trickleData[i] = Math.random() * 2 - 1;
+    const trickle = ctx.createBufferSource();
+    trickle.buffer = trickleBuf;
+    trickle.loop = true;
+    const trickleHigh = ctx.createBiquadFilter();
+    trickleHigh.type = 'highpass';
+    trickleHigh.frequency.value = 1400;
+    trickleHigh.Q.value = 0.7;
+    audioWaterFilter = ctx.createBiquadFilter();
+    audioWaterFilter.type = 'bandpass';
+    audioWaterFilter.frequency.value = 2800;
+    audioWaterFilter.Q.value = 0.8;
+    audioWaterGain = ctx.createGain();
+    audioWaterGain.gain.value = 0.08;
+    trickle.connect(trickleHigh);
+    trickleHigh.connect(audioWaterFilter);
     audioWaterFilter.connect(audioWaterGain);
     audioWaterGain.connect(ambience);
-    audioWaterFilter.frequency.setValueAtTime(850, ctx.currentTime);
-    audioWaterGain.gain.setValueAtTime(0.22, ctx.currentTime);
-    audioEffects.gain.setValueAtTime(1, ctx.currentTime);
+    trickle.start(0);
 
-    const swell = ctx.createOscillator();
-    swell.type = 'sine';
-    swell.frequency.value = 0.13;
-    const swellDepth = ctx.createGain();
-    swellDepth.gain.value = 0.06;
-    swell.connect(swellDepth);
-    swellDepth.connect(audioWaterGain.gain);
+    // Gentle airstone: a looping buffer of small randomized bubble pops.
+    const bubbleSeconds = 7;
+    const bubbleBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * bubbleSeconds), ctx.sampleRate);
+    const bubbleData = bubbleBuf.getChannelData(0);
+    let bubbleAt = 0.04;
+    while (bubbleAt < bubbleSeconds - 0.15) {
+      const freq = 650 + Math.random() * 1500;
+      const dur = 0.028 + Math.random() * 0.045;
+      const amp = 0.16 + Math.random() * 0.2;
+      const startAt = Math.floor(bubbleAt * ctx.sampleRate);
+      const count = Math.floor(dur * ctx.sampleRate);
+      for (let i = 0; i < count && startAt + i < bubbleData.length; i++) {
+        const x = i / ctx.sampleRate;
+        const env = Math.exp(-x * 70) * Math.min(1, i / (ctx.sampleRate * 0.0015));
+        const f = freq * (1 + x * 6);
+        bubbleData[startAt + i] += Math.sin(Math.PI * 2 * f * x) * env * amp;
+      }
+      bubbleAt += 0.07 + Math.random() * 0.2;
+    }
+    const bubbler = ctx.createBufferSource();
+    bubbler.buffer = bubbleBuf;
+    bubbler.loop = true;
+    audioBubbleGain = ctx.createGain();
+    audioBubbleGain.gain.value = 0.22;
+    bubbler.connect(audioBubbleGain);
+    audioBubbleGain.connect(ambience);
+    bubbler.start(0);
 
-    const ripple = ctx.createOscillator();
-    ripple.type = 'sine';
-    ripple.frequency.value = 0.31;
-    const rippleDepth = ctx.createGain();
-    rippleDepth.gain.value = 160;
-    ripple.connect(rippleDepth);
-    rippleDepth.connect(audioWaterFilter.frequency);
-
+    // Very faint steady pump hum.
     const pump = ctx.createOscillator();
-    pump.type = 'triangle';
-    pump.frequency.value = 58;
-    const pumpHigh = ctx.createOscillator();
-    pumpHigh.type = 'sine';
-    pumpHigh.frequency.value = 116;
+    pump.type = 'sine';
+    pump.frequency.value = 52;
     audioPumpFilter = ctx.createBiquadFilter();
     audioPumpFilter.type = 'lowpass';
-    audioPumpFilter.frequency.value = 260;
+    audioPumpFilter.frequency.value = 140;
     const pumpGain = ctx.createGain();
-    pumpGain.gain.value = 0.055;
-    const highGain = ctx.createGain();
-    highGain.gain.value = 0.3;
+    pumpGain.gain.value = 0.028;
     pump.connect(audioPumpFilter);
-    pumpHigh.connect(highGain);
-    highGain.connect(audioPumpFilter);
     audioPumpFilter.connect(pumpGain);
     pumpGain.connect(ambience);
-    audioPumpFilter.frequency.setValueAtTime(260, ctx.currentTime);
-
-    waterNoise.start(0);
-    swell.start(0);
-    ripple.start(0);
     pump.start(0);
-    pumpHigh.start(0);
+    audioEffects.gain.setValueAtTime(1, ctx.currentTime);
   }
 
   function fadeAudio(value, seconds) {
@@ -6463,9 +6473,9 @@
     const light = lightLevel();
     const murk = clamp((100 - water) / 100, 0, 1);
     const now = audio.currentTime;
-    audioMixParam(audioWaterFilter.frequency, (320 + 550 * light) * (1 - 0.5 * murk), now);
-    audioMixParam(audioPumpFilter.frequency, 300 - 30 * (1 - light) - 170 * murk, now);
-    audioMixParam(audioWaterGain.gain, 0.12 + 0.10 * light, now);
+    audioMixParam(audioWaterGain.gain, 0.06 + 0.03 * light, now);
+    if (audioBubbleGain) audioMixParam(audioBubbleGain.gain, 0.16 + 0.08 * light, now);
+    audioMixParam(audioPumpFilter.frequency, 140, now);
     audioMixParam(audioEffects.gain, 0.65 + 0.35 * light, now);
     if (now >= audioFadeUntil) audioMixParam(audioMaster.gain, 0.16 + 0.14 * light, now);
   }
