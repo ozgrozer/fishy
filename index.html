@@ -6499,7 +6499,13 @@
     audioMaster.connect(ctx.destination);
     audioEffects = ctx.createGain();
     audioEffects.gain.value = 1;
-    audioEffects.connect(audioMaster);
+    // One shared low-pass keeps all event sounds soft without per-voice filters.
+    const effectsSoftener = ctx.createBiquadFilter();
+    effectsSoftener.type = 'lowpass';
+    effectsSoftener.frequency.value = 1600;
+    effectsSoftener.Q.value = 0.5;
+    audioEffects.connect(effectsSoftener);
+    effectsSoftener.connect(audioMaster);
 
     // One reusable buffer of softened noise, used by event sounds (plop, clean).
     const length = Math.floor(ctx.sampleRate * 3);
@@ -6925,20 +6931,20 @@
     const base = 620 * rand(0.95, 1.05);
     audioVoice('sine', x, base, 290, 0.2, 0.22, { type: 'food', important: true, attack: 0.01 });
     if (audioVoices.length < AUDIO_MAX_VOICES) {
-      audioVoice('noise', x, 1600, 650, 0.13, 0.19, { type: 'food', important: true });
+      audioVoice('noise', x, 900, 400, 0.13, 0.15, { type: 'food', important: true, filter: 'lowpass', q: 0.5, attack: 0.02 });
     }
   }
 
   function soundEat(x) {
     if (!audioReady() || !audioThrottle('eat', 140)) return;
     const base = rand(850, 1050);
-    audioVoice('triangle', x, base, base * 0.72, 0.09, 0.21, { type: 'eat', important: true, attack: 0.008 });
+    audioVoice('sine', x, base, base * 0.72, 0.09, 0.18, { type: 'eat', important: true, attack: 0.015 });
   }
 
   function soundClean() {
     if (!audioReady()) return;
-    audioVoice('noise', W / 2, 500, 1200, 1.8, 0.41, { type: 'clean', important: true, attack: 0.3, q: 0.6 });
-    audioVoice('noise', W * 0.25, 900, 400, 1.5, 0.24, { type: 'clean', important: true, attack: 0.45, q: 1.1 });
+    audioVoice('noise', W / 2, 380, 650, 1.8, 0.3, { type: 'clean', important: true, filter: 'lowpass', attack: 0.35, q: 0.5 });
+    audioVoice('noise', W * 0.25, 550, 280, 1.5, 0.18, { type: 'clean', important: true, filter: 'lowpass', attack: 0.45, q: 0.5 });
     audioCleanBursts = 6;
     audioCleanClock = 0.12;
   }
@@ -6947,8 +6953,8 @@
     if (!audioReady() || audioVoices.length >= 3) return false;
     const light = lightLevel();
     const murk = clamp((100 - water) / 100, 0, 1);
-    const cutoff = (700 + 300 * light) * (1 - 0.3 * murk);
-    return audioVoice('noise', right ? W * 0.88 : W * 0.12, cutoff, cutoff * 0.55, 1.65, 0.095,
+    const cutoff = (380 + 140 * light) * (1 - 0.3 * murk);
+    return audioVoice('noise', right ? W * 0.88 : W * 0.12, cutoff, cutoff * 0.55, 1.65, 0.06,
       { type: 'seaweed', filter: 'lowpass', q: 0.5, attack: 0.7, smooth: true });
   }
 
