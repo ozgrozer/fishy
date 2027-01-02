@@ -1185,13 +1185,23 @@
   function mouth(f) {
     return { x: f.x + f.dir * spriteWidth(f) * 0.46, y: drawY(f) };
   }
+  function moodOf(f) {
+    if (f.full < 25) return 'hungry';
+    if (f.happy >= 85) return 'joyful';
+    if (f.happy < 35) return 'sad';
+    return 'content';
+  }
+
   function drawY(f) {
     const amount = f.state === 'sleep' ? 1.5 : S * 0.13;
-    return f.y + Math.sin(elapsed * (f.full < 25 ? 1.1 : 2) + f.phase) * amount;
+    const droop = moodOf(f) === 'sad' && f.state !== 'sleep' ? S * 0.28 : 0;
+    return f.y + droop + Math.sin(elapsed * (f.full < 25 ? 1.1 : 2) + f.phase) * amount;
   }
   function energy(f) {
     const stageSpeeds = [1.3, 1.2, 1.0, 0.85, 0.75];
-    return (f.full < 25 ? 0.42 : 1) * stageSpeeds[stageIndex(f)];
+    const mood = moodOf(f);
+    const moodSpeed = mood === 'sad' ? 0.68 : mood === 'joyful' ? 1.16 : 1;
+    return (f.full < 25 ? 0.42 : 1) * stageSpeeds[stageIndex(f)] * moodSpeed;
   }
 
   function target(f, x, y) {
@@ -1853,6 +1863,15 @@
 
   // ---- Drawing ------------------------------------------------------------
   let lastHudBrightness = '';
+  function fadeColor(color, factor) {
+    const n = parseInt(color.slice(1), 16);
+    const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    function channel(v) {
+      return Math.round(factor <= 1 ? v * factor : v + (255 - v) * (factor - 1));
+    }
+    return 'rgb(' + channel(r) + ',' + channel(g) + ',' + channel(b) + ')';
+  }
+
   function text(str, x, y, color, size, align) {
     ctx.fillStyle = color;
     setFont(size || S);
@@ -2027,7 +2046,9 @@
 
     fish.forEach(function (f) {
       const y = drawY(f);
-      const color = f.color;
+      const mood = moodOf(f);
+      const color = mood === 'sad' ? fadeColor(f.color, 0.48)
+        : mood === 'joyful' ? fadeColor(f.color, 1.18) : f.color;
       let sprite = fishSprite(f);
       const size = spriteFont(f);
       if (f.state === 'sleep' && f.asleep) sprite = sprite.replace('o', '-');
@@ -2045,6 +2066,21 @@
       const labelX = clamp(f.x, S * 1.25 + halfLabel, W - S * 1.25 - halfLabel);
       const labelY = y - size * 0.48 - labelSize * 0.7;
       text(f.name, labelX, labelY, color, labelSize);
+
+      if (f.state !== 'sleep' && mood !== 'content') {
+        // Stagger occasional cues so a crowded tank stays calm.
+        const cycle = (elapsed + f.phase * 2.7 + fish.indexOf(f) * 1.9) % 14;
+        if (cycle < 1.6) {
+          const cue = mood === 'joyful' ? '<3' : mood === 'sad' ? '...' : '?';
+          const cueColor = mood === 'joyful' ? '#ff9fc8' : mood === 'sad' ? '#9aa6b2' : '#f3e6a2';
+          const cueY = mood === 'hungry'
+            ? Math.max(S * 2.2, labelY - labelSize * 1.3)
+            : labelY - labelSize * 1.05;
+          ctx.globalAlpha = Math.min(1, cycle / 0.25, (1.6 - cycle) / 0.35);
+          text(cue, clamp(f.x + f.dir * S, S * 2, W - S * 2), cueY, cueColor, Math.max(10, Math.round(S * 0.65)));
+          ctx.globalAlpha = 1;
+        }
+      }
 
       if (f.state === 'sleep' && f.asleep) {
         const zx = clamp(f.x + f.dir * fishW * 0.3, S * 2, W - S * 2);
