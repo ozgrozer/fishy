@@ -1380,6 +1380,18 @@
       }
     }
 
+    if (follow.active && f.state !== 'seek' && !(isNight() && f.state === 'sleep' && !(f.nightAwake > 0))) {
+      // Held finger: awake fish swim toward it and hover nearby.
+      const slot = fish.indexOf(f);
+      const ox = ((slot % 4) - 1.5) * S * 1.6;
+      const oy = (Math.floor(slot / 4) - 0.5) * S * 1.3;
+      move(f,
+        clamp(follow.x + ox, edgeMargin(f), W - edgeMargin(f)),
+        clamp(follow.y + oy, bounds.top, bounds.bottom),
+        base * 1.35 * energy(f), dt);
+      return;
+    }
+
     if (f.state === 'startled' || f.state === 'calm') {
       if (f.state === 'startled') {
         move(f, f.tx, f.ty, base * 3.2, dt);
@@ -2090,6 +2102,10 @@
     });
 
     drawCleaning();
+    if (follow.active) {
+      const pulse = Math.floor(elapsed * 6) % 2;
+      text(pulse ? '( o )' : '(  o  )', follow.x, follow.y, '#b7f3ff', Math.max(12, Math.round(S * 0.8)));
+    }
     if (babyNoticeUntil > Date.now()) {
       const alpha = clamp((babyNoticeUntil - Date.now()) / 1500, 0, 1);
       ctx.globalAlpha = alpha;
@@ -2130,10 +2146,74 @@
 
   // ---- Touch, mouse and renaming ------------------------------------------
   let lastTouch = -1000;
+  // A quick tap drops food. A press held about 300 ms without a big move
+  // calls the fish to the finger instead, and never drops food.
+  const follow = { active: false, x: 0, y: 0 };
+  const press = { down: false, id: null, x: 0, y: 0, cx: 0, cy: 0, moved: false, timer: 0, mouse: false };
+
+  function canvasPoint(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: (clientX - rect.left) * W / rect.width, y: (clientY - rect.top) * H / rect.height };
+  }
   function dropAt(clientX, clientY) {
     if (modal.classList.contains('open')) return;
-    const rect = canvas.getBoundingClientRect();
-    dropFood((clientX - rect.left) * W / rect.width, (clientY - rect.top) * H / rect.height);
+    const p = canvasPoint(clientX, clientY);
+    dropFood(p.x, p.y);
+  }
+
+  function beginFollow() {
+    follow.active = true;
+    follow.x = press.x;
+    follow.y = press.y;
+    // At night a hold gently wakes sleeping fish, like food does, costing 2 happiness.
+    fish.forEach(function (f) {
+      if (isNight() && f.state === 'sleep') wakeForFood(f);
+      else if (isNight()) f.nightAwake = Math.max(f.nightAwake, 2);
+    });
+  }
+
+  function startPress(clientX, clientY, id, mouse) {
+    if (press.down) return;
+    const p = canvasPoint(clientX, clientY);
+    press.down = true;
+    press.id = id;
+    press.mouse = mouse;
+    press.cx = clientX;
+    press.cy = clientY;
+    press.x = p.x;
+    press.y = p.y;
+    press.moved = false;
+    clearTimeout(press.timer);
+    press.timer = setTimeout(function () {
+      if (press.down && !press.moved) beginFollow();
+    }, 300);
+  }
+
+  function movePress(clientX, clientY) {
+    if (!press.down) return;
+    const dx = clientX - press.cx, dy = clientY - press.cy;
+    if (!follow.active && dx * dx + dy * dy > 14 * 14) {
+      press.moved = true;
+      clearTimeout(press.timer);
+    }
+    const p = canvasPoint(clientX, clientY);
+    press.x = p.x;
+    press.y = p.y;
+    if (follow.active) {
+      follow.x = p.x;
+      follow.y = p.y;
+    }
+  }
+
+  function endPress(feed) {
+    if (!press.down) return;
+    clearTimeout(press.timer);
+    const wasFollow = follow.active;
+    const moved = press.moved;
+    const cx = press.cx, cy = press.cy;
+    press.down = false;
+    follow.active = false;
+    if (feed && !wasFollow && !moved) dropAt(cx, cy);
   }
 
   // Every tap on the main screen drops food, including the HUD and outer edges.
@@ -2151,19 +2231,48 @@
     if (!isFeedEvent(e)) return;
     e.preventDefault();
     lastTouch = Date.now();
+    const t = e.changedTouches[0];
+    if (t) startPress(t.clientX, t.clientY, t.identifier, false);
+  }, { passive: false });
+  document.addEventListener('touchmove', function (e) {
+    if (!press.down || press.mouse) return;
     for (let i = 0; i < e.changedTouches.length; i++) {
-      dropAt(e.changedTouches[i].clientX, e.changedTouches[i].clientY);
+      if (e.changedTouches[i].identifier === press.id) {
+        movePress(e.changedTouches[i].clientX, e.changedTouches[i].clientY);
+      }
     }
   }, { passive: false });
   document.addEventListener('touchend', function (e) {
-    if (!isFeedEvent(e)) return;
+    if (!press.down || press.mouse) {
+      if (isFeedEvent(e)) {
+        e.preventDefault();
+        lastTouch = Date.now();
+      }
+      return;
+    }
     e.preventDefault(); // Suppress the compatibility mouse click after a touch.
     lastTouch = Date.now();
+    endPress(true);
   }, { passive: false });
-  document.addEventListener('click', function (e) {
-    if (!isFeedEvent(e)) return;
+  document.addEventListener('touchcancel', function () {
+    if (!press.mouse) endPress(false);
+  });
+  document.addEventListener('mousedown', function (e) {
+    if (e.button !== 0 || !isFeedEvent(e)) return;
     if (Date.now() - lastTouch < 800) return;
-    dropAt(e.clientX, e.clientY);
+    startPress(e.clientX, e.clientY, null, true);
+  });
+  document.addEventListener('mousemove', function (e) {
+    if (press.down && press.mouse) movePress(e.clientX, e.clientY);
+  });
+  document.addEventListener('mouseup', function (e) {
+    if (press.down && press.mouse) endPress(true);
+  });
+  document.addEventListener('click', function (e) {
+    // Feeding happens on release, so a click must not drop a second pellet.
+  });
+  document.addEventListener('contextmenu', function (e) {
+    if (isFeedEvent(e)) e.preventDefault();
   });
   document.addEventListener('touchmove', function (e) {
     // Allow scrolling the fish list inside settings, but not the page behind it.
