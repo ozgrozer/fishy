@@ -21,6 +21,18 @@ alter table public.tanks enable row level security;
 -- No policies: anon and authenticated cannot read or write the table directly.
 revoke all on table public.tanks from public, anon, authenticated;
 
+-- Creation history for rate limits. Only a hash of the client IP is stored.
+create table if not exists public.tank_creations (
+  id bigint generated always as identity primary key,
+  created_at timestamptz not null default now(),
+  ip_hash text
+);
+create index if not exists tank_creations_created_at_idx on public.tank_creations (created_at);
+create index if not exists tank_creations_ip_created_at_idx on public.tank_creations (ip_hash, created_at);
+alter table public.tank_creations enable row level security;
+revoke all on table public.tank_creations from public, anon, authenticated;
+revoke all on sequence public.tank_creations_id_seq from public, anon, authenticated;
+
 -- Normalizes user input such as "fish 7k3m 9qxa" to "FISH-7K3M9QXA".
 create or replace function public.fishy_normalize_code(p_code text)
 returns text
@@ -57,6 +69,10 @@ declare
   i integer;
   b integer;
   attempts integer := 0;
+  headers json;
+  client_ip text;
+  hashed_ip text;
+  created_code text;
 begin
   token_hash := encode(extensions.digest(convert_to(token, 'UTF8'), 'sha256'), 'hex');
   if p_state is null or jsonb_typeof(p_state) <> 'object' then
@@ -65,6 +81,25 @@ begin
   if octet_length(p_state::text) > 204800 then
     raise exception 'state too large' using errcode = '22023';
   end if;
+  -- Serialize creations so concurrent requests cannot exceed the limits.
+  perform pg_advisory_xact_lock(74612027);
+  headers := nullif(current_setting('request.headers', true), '')::json;
+  if headers is not null then
+    client_ip := nullif(btrim(split_part(coalesce(headers->>'x-forwarded-for', ''), ',', 1)), '');
+  end if;
+  if client_ip is not null then
+    hashed_ip := encode(extensions.digest(convert_to(client_ip, 'UTF8'), 'sha256'), 'hex');
+  end if;
+
+  if (select count(*) from public.tank_creations l where l.created_at > now() - interval '1 hour') >= 30 then
+    raise exception 'rate_limited' using errcode = 'PT429';
+  end if;
+  if hashed_ip is not null and
+     (select count(*) from public.tank_creations l
+       where l.ip_hash = hashed_ip and l.created_at > now() - interval '1 hour') >= 5 then
+    raise exception 'rate_limited' using errcode = 'PT429';
+  end if;
+
   loop
     attempts := attempts + 1;
     candidate := 'FISH-';
@@ -77,11 +112,14 @@ begin
     end loop;
     begin
       insert into public.tanks (code, state, owner_token_hash) values (candidate, p_state, token_hash);
-      return jsonb_build_object('code', candidate, 'owner_token', token);
+      created_code := candidate;
     exception when unique_violation then
       if attempts > 20 then raise; end if;
     end;
+    exit when created_code is not null;
   end loop;
+  insert into public.tank_creations (ip_hash) values (hashed_ip);
+  return jsonb_build_object('code', created_code, 'owner_token', token);
 end;
 $$;
 
@@ -212,6 +250,7 @@ begin
   delete from public.tanks t
    where coalesce(t.last_seen_at, t.updated_at, t.created_at) < now() - interval '90 days';
   get diagnostics removed = row_count;
+  delete from public.tank_creations l where l.created_at < now() - interval '1 day';
   return removed;
 end;
 $$;
