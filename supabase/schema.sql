@@ -1,8 +1,8 @@
 -- Fishy shared tanks (Supabase / Postgres)
--- Run this once in the Supabase SQL editor of your own project.
+-- Reference schema for the shared tank database.
 -- The table is private: row level security is on and there are no policies,
--- so the public anon key can only reach tanks through the three functions
--- below, and only when it knows the tank code.
+-- so the public anon key can only reach tanks through the functions below,
+-- and only when it knows the tank code. Deleting also requires the owner token.
 
 create table if not exists public.tanks (
   code text primary key,
@@ -10,6 +10,7 @@ create table if not exists public.tanks (
   version bigint not null default 1,
   updated_at timestamptz default now(),
   created_at timestamptz default now(),
+  owner_token_hash text,
   constraint tanks_code_format check (code ~ '^FISH-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}$'),
   constraint tanks_state_object check (jsonb_typeof(state) = 'object'),
   constraint tanks_state_size check (octet_length(state::text) <= 204800)
@@ -38,9 +39,11 @@ end;
 $$;
 
 -- Creates a tank and returns its unguessable code (FISH- plus 8 characters
--- from an alphabet without look-alike characters such as 0/O or 1/I/L).
-create or replace function public.create_tank(p_state jsonb)
-returns text
+-- from an alphabet without look-alike characters such as 0/O or 1/I/L) and
+-- the owner token. Only the token's hash is stored.
+drop function if exists public.create_tank(jsonb);
+create function public.create_tank(p_state jsonb)
+returns jsonb
 language plpgsql
 security definer
 set search_path = ''
@@ -48,10 +51,13 @@ as $$
 declare
   alphabet constant text := '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
   candidate text;
+  token text := encode(extensions.gen_random_bytes(32), 'hex');
+  token_hash text;
   i integer;
   b integer;
   attempts integer := 0;
 begin
+  token_hash := encode(extensions.digest(convert_to(token, 'UTF8'), 'sha256'), 'hex');
   if p_state is null or jsonb_typeof(p_state) <> 'object' then
     raise exception 'state must be a JSON object' using errcode = '22023';
   end if;
@@ -69,8 +75,8 @@ begin
       candidate := candidate || substr(alphabet, (b % 31) + 1, 1);
     end loop;
     begin
-      insert into public.tanks (code, state) values (candidate, p_state);
-      return candidate;
+      insert into public.tanks (code, state, owner_token_hash) values (candidate, p_state, token_hash);
+      return jsonb_build_object('code', candidate, 'owner_token', token);
     exception when unique_violation then
       if attempts > 20 then raise; end if;
     end;
@@ -90,9 +96,9 @@ declare
   r record;
 begin
   if c is null then return null; end if;
-  select t.state, t.version into r from public.tanks t where t.code = c;
+  select t.state, t.version, t.created_at into r from public.tanks t where t.code = c;
   if not found then return null; end if;
-  return jsonb_build_object('state', r.state, 'version', r.version);
+  return jsonb_build_object('state', r.state, 'version', r.version, 'created_at', r.created_at);
 end;
 $$;
 
@@ -130,6 +136,57 @@ begin
 end;
 $$;
 
+-- Only the holder of the owner token can delete a shared tank.
+create or replace function public.delete_tank(p_code text, p_owner_token text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  c text := public.fishy_normalize_code(p_code);
+  deleted text;
+begin
+  if c is null or p_owner_token is null or length(p_owner_token) <> 64 then
+    return jsonb_build_object('ok', false, 'error', 'not_allowed');
+  end if;
+  delete from public.tanks t
+   where t.code = c
+     and t.owner_token_hash is not null
+     and t.owner_token_hash = encode(extensions.digest(convert_to(p_owner_token, 'UTF8'), 'sha256'), 'hex')
+  returning t.code into deleted;
+  if found then return jsonb_build_object('ok', true); end if;
+  if not exists (select 1 from public.tanks t where t.code = c) then
+    return jsonb_build_object('ok', false, 'error', 'not_found');
+  end if;
+  return jsonb_build_object('ok', false, 'error', 'not_allowed');
+end;
+$;
+
+-- Gives an owner token to a tank shared before deletion was added.
+-- Works only once: returns null if the tank already has an owner or does not exist.
+create or replace function public.claim_tank(p_code text)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  c text := public.fishy_normalize_code(p_code);
+  token text;
+  claimed text;
+begin
+  if c is null then return null; end if;
+  token := encode(extensions.gen_random_bytes(32), 'hex');
+  update public.tanks t
+     set owner_token_hash = encode(extensions.digest(convert_to(token, 'UTF8'), 'sha256'), 'hex')
+   where t.code = c and t.owner_token_hash is null
+  returning t.code into claimed;
+  if found then return token; end if;
+  return null;
+end;
+$;
+
 revoke all on function public.fishy_normalize_code(text) from public, anon, authenticated;
 revoke all on function public.create_tank(jsonb) from public, authenticated;
 revoke all on function public.get_tank(text) from public, authenticated;
@@ -137,3 +194,8 @@ revoke all on function public.put_tank(text, jsonb, bigint) from public, authent
 grant execute on function public.create_tank(jsonb) to anon;
 grant execute on function public.get_tank(text) to anon;
 grant execute on function public.put_tank(text, jsonb, bigint) to anon;
+
+revoke all on function public.delete_tank(text, text) from public, authenticated;
+revoke all on function public.claim_tank(text) from public, authenticated;
+grant execute on function public.delete_tank(text, text) to anon;
+grant execute on function public.claim_tank(text) to anon;
