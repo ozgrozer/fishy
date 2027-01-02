@@ -2632,6 +2632,26 @@
     });
   }
 
+  let pointerInteraction = false;
+  document.addEventListener('mousedown', function () { pointerInteraction = true; }, true);
+  document.addEventListener('touchstart', function () { pointerInteraction = true; }, { capture: true, passive: true });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Tab' || e.key === 'Enter' || e.key === ' ' || e.key.indexOf('Arrow') === 0) pointerInteraction = false;
+  }, true);
+
+  // Capture also sees clicks in sections that stop propagation.
+  document.addEventListener('click', function (e) {
+    let el = e.target;
+    while (el && el.tagName !== 'BUTTON') el = el.parentNode;
+    if (!el) return;
+    const button = el;
+    if (e.detail > 0) pointerInteraction = true;
+    if (!pointerInteraction) return;
+    setTimeout(function () {
+      if (pointerInteraction && document.activeElement === button) button.blur();
+    }, 0);
+  }, true);
+
   function closeRename() {
     clearTimeout(settingsViewportTimer);
     modal.style.top = '';
@@ -2640,7 +2660,10 @@
     modal.classList.remove('open');
     managerInputs().forEach(function (input) { input.blur(); });
     drafts = [];
-    if (previousFocus && previousFocus.focus) previousFocus.focus();
+    if (previousFocus && previousFocus.focus) {
+      if (pointerInteraction && previousFocus.tagName === 'BUTTON') previousFocus.blur();
+      else previousFocus.focus();
+    }
     resize();
   }
 
