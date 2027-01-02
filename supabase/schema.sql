@@ -1,0 +1,139 @@
+-- Fishy shared tanks (Supabase / Postgres)
+-- Run this once in the Supabase SQL editor of your own project.
+-- The table is private: row level security is on and there are no policies,
+-- so the public anon key can only reach tanks through the three functions
+-- below, and only when it knows the tank code.
+
+create table if not exists public.tanks (
+  code text primary key,
+  state jsonb not null,
+  version bigint not null default 1,
+  updated_at timestamptz default now(),
+  created_at timestamptz default now(),
+  constraint tanks_code_format check (code ~ '^FISH-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}$'),
+  constraint tanks_state_object check (jsonb_typeof(state) = 'object'),
+  constraint tanks_state_size check (octet_length(state::text) <= 204800)
+);
+
+alter table public.tanks enable row level security;
+-- No policies: anon and authenticated cannot read or write the table directly.
+revoke all on table public.tanks from public, anon, authenticated;
+
+-- Normalizes user input such as "fish 7k3m 9qxa" to "FISH-7K3M9QXA".
+create or replace function public.fishy_normalize_code(p_code text)
+returns text
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  c text;
+begin
+  if p_code is null then return null; end if;
+  c := upper(regexp_replace(p_code, '[^A-Za-z0-9]', '', 'g'));
+  if left(c, 4) = 'FISH' then c := substr(c, 5); end if;
+  if length(c) <> 8 then return null; end if;
+  return 'FISH-' || c;
+end;
+$$;
+
+-- Creates a tank and returns its unguessable code (FISH- plus 8 characters
+-- from an alphabet without look-alike characters such as 0/O or 1/I/L).
+create or replace function public.create_tank(p_state jsonb)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  alphabet constant text := '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  candidate text;
+  i integer;
+  b integer;
+  attempts integer := 0;
+begin
+  if p_state is null or jsonb_typeof(p_state) <> 'object' then
+    raise exception 'state must be a JSON object' using errcode = '22023';
+  end if;
+  if octet_length(p_state::text) > 204800 then
+    raise exception 'state too large' using errcode = '22023';
+  end if;
+  loop
+    attempts := attempts + 1;
+    candidate := 'FISH-';
+    for i in 1..8 loop
+      loop
+        b := get_byte(extensions.gen_random_bytes(1), 0);
+        exit when b < 248; -- 248 = 8 * 31, avoids modulo bias
+      end loop;
+      candidate := candidate || substr(alphabet, (b % 31) + 1, 1);
+    end loop;
+    begin
+      insert into public.tanks (code, state) values (candidate, p_state);
+      return candidate;
+    exception when unique_violation then
+      if attempts > 20 then raise; end if;
+    end;
+  end loop;
+end;
+$$;
+
+-- Returns {"state": ..., "version": ...} or null when the code is unknown.
+create or replace function public.get_tank(p_code text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  c text := public.fishy_normalize_code(p_code);
+  r record;
+begin
+  if c is null then return null; end if;
+  select t.state, t.version into r from public.tanks t where t.code = c;
+  if not found then return null; end if;
+  return jsonb_build_object('state', r.state, 'version', r.version);
+end;
+$$;
+
+-- Optimistic concurrency: writes only when p_base_version is the current
+-- version. Otherwise returns the current state and version with conflict=true
+-- so the caller can merge and retry.
+create or replace function public.put_tank(p_code text, p_state jsonb, p_base_version bigint)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  c text := public.fishy_normalize_code(p_code);
+  new_version bigint;
+  r record;
+begin
+  if c is null then return jsonb_build_object('ok', false, 'error', 'not_found'); end if;
+  if p_state is null or jsonb_typeof(p_state) <> 'object' then
+    raise exception 'state must be a JSON object' using errcode = '22023';
+  end if;
+  if octet_length(p_state::text) > 204800 then
+    raise exception 'state too large' using errcode = '22023';
+  end if;
+  update public.tanks t
+     set state = p_state, version = t.version + 1, updated_at = now()
+   where t.code = c and t.version = p_base_version
+  returning t.version into new_version;
+  if found then
+    return jsonb_build_object('ok', true, 'conflict', false, 'version', new_version);
+  end if;
+  select t.state, t.version into r from public.tanks t where t.code = c;
+  if not found then return jsonb_build_object('ok', false, 'error', 'not_found'); end if;
+  return jsonb_build_object('ok', false, 'conflict', true, 'version', r.version, 'state', r.state);
+end;
+$$;
+
+revoke all on function public.fishy_normalize_code(text) from public, anon, authenticated;
+revoke all on function public.create_tank(jsonb) from public, authenticated;
+revoke all on function public.get_tank(text) from public, authenticated;
+revoke all on function public.put_tank(text, jsonb, bigint) from public, authenticated;
+grant execute on function public.create_tank(jsonb) to anon;
+grant execute on function public.get_tank(text) to anon;
+grant execute on function public.put_tank(text, jsonb, bigint) to anon;
