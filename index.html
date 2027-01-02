@@ -1855,6 +1855,495 @@
     attempt(cols, 2, [3]);
   }
 
+
+  // ---- Deterministic virtual tank simulation (20 ticks/s) -----------------
+  // Fixed 1000x600 virtual tank mapped to each screen's inner water area so
+  // fish, food, bubbles, and hold-drag positions match identically across
+  // portrait phones, desktops, and TVs while sprites scale per screen.
+  const SIM_W = 1000;
+  const SIM_H = 600;
+  const SIM_S = 32;
+  const SIM_FISH_SIZE = 44;
+  const SIM_FISH_W = 140;
+  const SIM_FLOOR_Y = SIM_H - SIM_S * 1.1;
+  const SIM_BOUNDS = {
+    left: SIM_S + SIM_FISH_W / 2,
+    right: SIM_W - SIM_S - SIM_FISH_W / 2,
+    top: SIM_S * 2.2,
+    bottom: SIM_H - SIM_S * 1.8
+  };
+  const SIM_TPS = 20;
+  const SIM_DT = 1 / SIM_TPS;
+  const SIM_TICK_MS = 1000 / SIM_TPS;
+  const SIM_EPOCH = 1700000000000;
+  const SIM_INPUT_DELAY = 3; // 150ms
+  const SIM_HISTORY_LIMIT = 50; // 2.5s ring buffer
+  const SIM_MOVE_K = 0.14785621103378865; // 1 - exp(-3.2 * 0.05)
+  const SIM_SLEEP_DAMP = 0.9048374180359595; // exp(-2 * 0.05)
+
+  let simTick = 0;
+  let simRng = 0x12345678;
+  let simFollows = {};
+  let simInputQueue = {};
+  let simSeenInputs = {};
+  let simSeenInputOrder = [];
+  let simSounded = {};
+  let simSoundedOrder = [];
+  let simHistory = [];
+
+  function simRound(n) { return Math.round(n * 100) / 100; }
+
+  // Mulberry32: 32-bit integer PRNG, identical across all JS engines.
+  function simRand() {
+    simRng = (simRng + 0x6D2B79F5) | 0;
+    let t = Math.imul(simRng ^ (simRng >>> 15), 1 | simRng);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  function simRandRange(lo, hi) { return lo + simRand() * (hi - lo); }
+
+  // Pure-arithmetic sine approximation so sim motion never diverges across engines.
+  function simSin(x) {
+    const TWO_PI = 6.283185307179586;
+    const PI = 3.141592653589793;
+    x = x % TWO_PI;
+    if (x > PI) x -= TWO_PI;
+    else if (x < -PI) x += TWO_PI;
+    const ax = x < 0 ? -x : x;
+    const y = 1.2732395447351628 * x - 0.4052847345693511 * x * ax;
+    const ay = y < 0 ? -y : y;
+    return 0.225 * (y * ay - y) + y;
+  }
+
+  function simTimeMsAt(tick) { return SIM_EPOCH + tick * SIM_TICK_MS; }
+
+  function isNightAt(ms) {
+    const h = new Date(ms).getHours();
+    return h >= 22 || h < 7;
+  }
+
+  function simTargetTick() {
+    return Math.floor((liveServerNow() - SIM_EPOCH) / SIM_TICK_MS);
+  }
+
+  function viewRect() {
+    const left = S * 0.8;
+    const top = S * 0.8;
+    const w = Math.max(1, W - S * 1.6);
+    const h = Math.max(1, waterBottom() - S * 1.6);
+    return { left: left, top: top, w: w, h: h };
+  }
+  function simToScreenX(vx) {
+    const v = viewRect();
+    return v.left + (vx / SIM_W) * v.w;
+  }
+  function simToScreenY(vy) {
+    const v = viewRect();
+    return v.top + (vy / SIM_H) * v.h;
+  }
+  function screenToSimX(sx) {
+    const v = viewRect();
+    return clamp((sx - v.left) / v.w, 0, 1) * SIM_W;
+  }
+  function screenToSimY(sy) {
+    const v = viewRect();
+    return clamp((sy - v.top) / v.h, 0, 1) * SIM_H;
+  }
+
+  function simSpriteFont(f) {
+    const progress = clamp((f.sizeMm - GROWTH.birthMm) / (GROWTH.maxMm - GROWTH.birthMm), 0, 1);
+    return Math.max(24, Math.round(SIM_FISH_SIZE * (0.6 + 0.4 * progress)));
+  }
+  function simSpriteWidth(f) {
+    return SPRITES[stageIndex(f)].length * simSpriteFont(f) * 0.6;
+  }
+  function simEdgeMargin(f) {
+    const sw = simSpriteWidth(f);
+    const len = f.name ? f.name.length : 3;
+    const lw = Math.min(len * SIM_S * 0.39, SIM_W * 0.36);
+    return clamp(SIM_S * 1.25 + Math.max(Math.min(SIM_FISH_W, sw), lw) / 2, 40, SIM_W * 0.42);
+  }
+  function simDrawYAt(f, y, t) {
+    const amount = f.state === 'sleep' ? 3 : SIM_S * 0.13;
+    const droop = moodOf(f) === 'sad' && f.state !== 'sleep' ? SIM_S * 0.28 : 0;
+    return y + droop + simSin(t * (f.full < 25 ? 1.1 : 2) + f.phase) * amount;
+  }
+  function simDrawY(f) { return simDrawYAt(f, f.y, elapsed); }
+  function simMouth(f) {
+    return { x: f.x + f.dir * simSpriteWidth(f) * 0.46, y: simDrawY(f) };
+  }
+
+  function simFishOrdered() {
+    return fish.slice().sort(function (a, b) { return a.id - b.id; });
+  }
+
+  function simActiveFollow() {
+    const keys = Object.keys(simFollows);
+    if (!keys.length) return null;
+    keys.sort();
+    let best = null;
+    keys.forEach(function (k) {
+      const p = simFollows[k];
+      if (!best || p.atTick >= best.atTick) best = p;
+    });
+    return best;
+  }
+
+  function simMarkSounded(key) {
+    if (!key) return true;
+    if (simSounded[key]) return false;
+    simSounded[key] = true;
+    simSoundedOrder.push(key);
+    if (simSoundedOrder.length > 240) {
+      delete simSounded[simSoundedOrder.shift()];
+    }
+    return true;
+  }
+
+  function simSavePrev() {
+    fish.forEach(function (f) {
+      f.px = f.x; f.py = f.y; f.pturn = f.turn;
+    });
+    foods.forEach(function (p) {
+      p.px = p.x; p.py = p.y;
+    });
+    bubbles.forEach(function (b) {
+      b.px = b.x; b.py = b.y;
+    });
+  }
+
+  function simStateHash() {
+    let h = 2166136261 | 0;
+    function mix(n) {
+      h ^= (n | 0);
+      h = Math.imul(h, 16777619);
+    }
+    function mixStr(str) {
+      for (let i = 0; i < str.length; i++) mix(str.charCodeAt(i));
+    }
+    mix(simTick);
+    mix(simRng);
+    simFishOrdered().forEach(function (f) {
+      mix(f.id);
+      mix(Math.round(f.x * 10));
+      mix(Math.round(f.y * 10));
+      mix(Math.round(f.vx * 10));
+      mix(Math.round(f.vy * 10));
+      mix(f.dir < 0 ? -1 : 1);
+      mixStr(f.state || '');
+    });
+    foods.forEach(function (p) {
+      mixStr(p.sid || '');
+      mix(Math.round(p.x * 10));
+      mix(Math.round(p.y * 10));
+      mix(p.owner);
+    });
+    Object.keys(simFollows).sort().forEach(function (pid) {
+      const ptr = simFollows[pid];
+      mixStr(pid);
+      mix(Math.round(ptr.x * 10));
+      mix(Math.round(ptr.y * 10));
+    });
+    return h >>> 0;
+  }
+
+  function simCaptureState(includeMeta) {
+    const followsCopy = {};
+    Object.keys(simFollows).forEach(function (k) {
+      const p = simFollows[k];
+      followsCopy[k] = { x: p.x, y: p.y, atTick: p.atTick };
+    });
+    return {
+      tick: simTick,
+      rng: simRng,
+      elapsed: elapsed,
+      cleaningTime: cleaningTime,
+      water: water,
+      bubbleClock: bubbleClock,
+      nextId: nextId,
+      follows: followsCopy,
+      activeMoodCue: activeMoodCue ? {
+        fishId: activeMoodCue.fish.id,
+        mood: activeMoodCue.mood,
+        start: activeMoodCue.start
+      } : null,
+      fish: simFishOrdered().map(function (f) {
+        const row = {
+          id: f.id,
+          x: f.x, y: f.y, vx: f.vx, vy: f.vy, tx: f.tx, ty: f.ty,
+          dir: f.dir, turn: f.turn, state: f.state, timer: f.timer,
+          asleep: !!f.asleep, phase: f.phase, chew: f.chew || 0,
+          bubbleTimer: f.bubbleTimer || 0, dartTimer: f.dartTimer || 0,
+          leader: !!f.leader, nightAwake: f.nightAwake || 0,
+          nextRest: f.nextRest || 0,
+          partnerId: f.partner ? f.partner.id : -1,
+          foodSid: f.food && f.food.sid ? f.food.sid : '',
+          full: f.full, happy: f.happy, eaten: f.eaten,
+          sizeMm: f.sizeMm, growthDays: f.growthDays,
+          nextMoodCue: typeof f.nextMoodCue === 'number' ? f.nextMoodCue : null,
+          lastMoodCue: typeof f.lastMoodCue === 'number' ? f.lastMoodCue : null,
+          moodCueFor: f.moodCueFor || ''
+        };
+        if (includeMeta) {
+          row.name = f.name;
+          row.color = f.color;
+          row.sex = f.sex;
+          row.trait = f.trait;
+          row.trait2 = f.trait2 || '';
+          row.birthAt = f.birthAt;
+          row.motherId = f.motherId;
+          row.fatherId = f.fatherId;
+          row.pregnantAt = f.pregnantAt || 0;
+        }
+        return row;
+      }),
+      foods: foods.map(function (p) {
+        return {
+          sid: p.sid, bornAt: p.bornAt, x: p.x, y: p.y,
+          owner: p.owner, notice: p.notice, noticedBy: p.noticedBy,
+          age: p.age, settled: p.settled, ignored: !!p.ignored, phase: p.phase
+        };
+      }),
+      bubbles: bubbles.map(function (b) {
+        return { x: b.x, y: b.y, speed: b.speed, phase: b.phase, size: b.size };
+      })
+    };
+  }
+
+  function simRestoreState(st, includeMeta) {
+    if (!st) return;
+    simTick = st.tick;
+    simRng = st.rng | 0;
+    elapsed = st.elapsed;
+    cleaningTime = st.cleaningTime || 0;
+    if (typeof st.water === 'number') water = st.water;
+    bubbleClock = st.bubbleClock || 0;
+    if (typeof st.nextId === 'number') nextId = Math.max(nextId, st.nextId);
+    simFollows = {};
+    if (st.follows) {
+      Object.keys(st.follows).forEach(function (k) {
+        const p = st.follows[k];
+        simFollows[k] = { x: p.x, y: p.y, atTick: p.atTick };
+      });
+    }
+    foods = (st.foods || []).map(function (p) {
+      return {
+        id: nextId++, sid: p.sid, bornAt: p.bornAt,
+        x: p.x, y: p.y, px: p.x, py: p.y,
+        owner: p.owner, notice: p.notice, noticedBy: p.noticedBy,
+        age: p.age, settled: p.settled, ignored: !!p.ignored, phase: p.phase
+      };
+    });
+    bubbles = (st.bubbles || []).map(function (b) {
+      return { x: b.x, y: b.y, px: b.x, py: b.y, speed: b.speed, phase: b.phase, size: b.size, sounded: true };
+    });
+    const byId = {};
+    fish.forEach(function (f) { byId[f.id] = f; });
+    const nextFish = [];
+    (st.fish || []).forEach(function (sf, i) {
+      let f = byId[sf.id];
+      if (!f) {
+        if (!includeMeta || fish.length >= MAX_FISH) return;
+        f = makeFish(i, sf.id);
+      }
+      if (includeMeta) {
+        if (typeof sf.name === 'string') f.name = cleanName(sf.name, i);
+        if (typeof sf.color === 'string') f.color = validColor(sf.color, i);
+        if (sf.sex === 'male' || sf.sex === 'female') f.sex = sf.sex;
+        if (validTrait(sf.trait)) {
+          f.trait = sf.trait;
+          f.trait2 = validTrait(sf.trait2) && sf.trait2 !== sf.trait ? sf.trait2 : '';
+        }
+        if (typeof sf.birthAt === 'number') f.birthAt = sf.birthAt;
+        if (sf.motherId !== undefined) f.motherId = validFishId(sf.motherId) ? sf.motherId : null;
+        if (sf.fatherId !== undefined) f.fatherId = validFishId(sf.fatherId) ? sf.fatherId : null;
+        if (typeof sf.pregnantAt === 'number') f.pregnantAt = sf.pregnantAt;
+      }
+      f.x = sf.x; f.y = sf.y; f.px = sf.x; f.py = sf.y;
+      f.vx = sf.vx; f.vy = sf.vy; f.tx = sf.tx; f.ty = sf.ty;
+      f.dir = sf.dir; f.turn = sf.turn; f.pturn = sf.turn;
+      f.state = sf.state; f.timer = sf.timer; f.asleep = !!sf.asleep;
+      f.phase = sf.phase; f.chew = sf.chew || 0;
+      f.bubbleTimer = sf.bubbleTimer || 0; f.dartTimer = sf.dartTimer || 0;
+      f.leader = !!sf.leader; f.nightAwake = sf.nightAwake || 0;
+      f.nextRest = sf.nextRest || 0;
+      f.full = sf.full; f.happy = sf.happy; f.eaten = sf.eaten;
+      f.sizeMm = sf.sizeMm; f.growthDays = sf.growthDays;
+      if (typeof sf.nextMoodCue === 'number') f.nextMoodCue = sf.nextMoodCue;
+      else delete f.nextMoodCue;
+      if (typeof sf.lastMoodCue === 'number') f.lastMoodCue = sf.lastMoodCue;
+      else delete f.lastMoodCue;
+      f.moodCueFor = sf.moodCueFor || '';
+      byId[f.id] = f;
+      nextFish.push(f);
+    });
+    if (nextFish.length) {
+      fish.splice.apply(fish, [0, fish.length].concat(nextFish));
+    }
+    const foodBySid = {};
+    foods.forEach(function (p) { if (p.sid) foodBySid[p.sid] = p; });
+    (st.fish || []).forEach(function (sf) {
+      const f = byId[sf.id];
+      if (!f) return;
+      f.partner = sf.partnerId >= 0 && byId[sf.partnerId] ? byId[sf.partnerId] : null;
+      f.food = sf.foodSid && foodBySid[sf.foodSid] ? foodBySid[sf.foodSid] : null;
+    });
+    if (st.activeMoodCue && byId[st.activeMoodCue.fishId]) {
+      activeMoodCue = {
+        fish: byId[st.activeMoodCue.fishId],
+        mood: st.activeMoodCue.mood,
+        start: st.activeMoodCue.start
+      };
+    } else {
+      activeMoodCue = null;
+    }
+  }
+
+  function simPushHistory() {
+    simHistory.push({
+      tick: simTick,
+      hash: simStateHash(),
+      state: simCaptureState(false)
+    });
+    if (simHistory.length > SIM_HISTORY_LIMIT) simHistory.shift();
+    // Prune old input queues outside rollback window.
+    const cutoff = simTick - SIM_HISTORY_LIMIT - 10;
+    Object.keys(simInputQueue).forEach(function (k) {
+      if (Number(k) < cutoff) delete simInputQueue[k];
+    });
+  }
+
+  function simFindHistory(tick) {
+    for (let i = simHistory.length - 1; i >= 0; i--) {
+      if (simHistory[i].tick === tick) return simHistory[i];
+    }
+    return null;
+  }
+
+  function simQueueInput(ev) {
+    if (!ev || typeof ev.id !== 'string' || typeof ev.tick !== 'number') return false;
+    if (simSeenInputs[ev.id]) return false;
+    simSeenInputs[ev.id] = true;
+    simSeenInputOrder.push(ev.id);
+    if (simSeenInputOrder.length > 500) {
+      delete simSeenInputs[simSeenInputOrder.shift()];
+    }
+    const key = String(ev.tick);
+    if (!simInputQueue[key]) simInputQueue[key] = [];
+    simInputQueue[key].push(ev);
+    simInputQueue[key].sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
+    return true;
+  }
+
+  function simEmitInput(ev) {
+    ev.id = ev.id || randomToken();
+    ev.from = liveDeviceId();
+    const delay = liveReady() && livePeers().length >= 2 ? SIM_INPUT_DELAY : 1;
+    if (typeof ev.tick !== 'number') ev.tick = simTick + delay;
+    simQueueInput(ev);
+    if (liveReady() && livePeers().length >= 2) {
+      liveBroadcast('inp', ev);
+    }
+    return ev;
+  }
+
+  function simReceiveInput(ev) {
+    if (!simQueueInput(ev)) return;
+    if (ev.tick <= simTick) {
+      const targetTick = simTick;
+      const base = simFindHistory(ev.tick - 1);
+      if (!base) {
+        liveRequestSnap(true);
+        return;
+      }
+      liveRollbackCount++;
+      simRestoreState(base.state, false);
+      // Trim history after ev.tick - 1 so re-simulated ticks overwrite cleanly.
+      while (simHistory.length && simHistory[simHistory.length - 1].tick > base.tick) {
+        simHistory.pop();
+      }
+      while (simTick < targetTick) {
+        simSavePrev();
+        simStep(true);
+      }
+      updateHUD();
+    }
+  }
+
+  function simApplyFishFields(saved) {
+    if (!saved || typeof saved.id !== 'number') return null;
+    let f = fish.filter(function (o) { return o.id === saved.id; })[0];
+    if (!f) {
+      if (fish.length >= MAX_FISH) return null;
+      f = makeFish(fish.length, saved.id);
+      if (typeof saved.birthAt === 'number') f.birthAt = saved.birthAt;
+      if (typeof saved.sizeMm === 'number') f.sizeMm = saved.sizeMm;
+      f.motherId = validFishId(saved.motherId) ? saved.motherId : null;
+      f.fatherId = validFishId(saved.fatherId) ? saved.fatherId : null;
+      fish.push(f);
+      placeFish(f, fish.length - 1);
+    }
+    if (typeof saved.name === 'string') f.name = cleanName(saved.name, fish.indexOf(f));
+    if (typeof saved.color === 'string') f.color = validColor(saved.color, fish.indexOf(f));
+    if (saved.sex === 'male' || saved.sex === 'female') f.sex = saved.sex;
+    if (validTrait(saved.trait)) {
+      f.trait = saved.trait;
+      f.trait2 = validTrait(saved.trait2) && saved.trait2 !== saved.trait ? saved.trait2 : '';
+    }
+    return f;
+  }
+
+  function simApplyInput(ev, simTimeMs, replaying) {
+    if (ev.type === 'food') {
+      dropFood(ev.x, ev.y, ev.sid, simTimeMs, replaying);
+    } else if (ev.type === 'fstart') {
+      simFollows[ev.pid] = { x: clamp(ev.x, 0, SIM_W), y: clamp(ev.y, 0, SIM_H), atTick: simTick };
+      if (isNightAt(simTimeMs)) {
+        simFishOrdered().forEach(function (f) {
+          if (f.state === 'sleep') wakeForFood(f, simTimeMs);
+          else f.nightAwake = Math.max(f.nightAwake || 0, 2);
+        });
+      }
+    } else if (ev.type === 'fmove') {
+      simFollows[ev.pid] = { x: clamp(ev.x, 0, SIM_W), y: clamp(ev.y, 0, SIM_H), atTick: simTick };
+    } else if (ev.type === 'fend') {
+      delete simFollows[ev.pid];
+    } else if (ev.type === 'clean') {
+      simCleanTank(ev.eid || ev.id, simTimeMs, replaying, ev.from === liveDeviceId());
+    } else if (ev.type === 'settings') {
+      if (ev.from === liveDeviceId()) return;
+      const ids = {};
+      (ev.fish || []).forEach(function (saved) {
+        const f = simApplyFishFields(saved);
+        if (f) ids[f.id] = true;
+      });
+      if (Array.isArray(ev.fish)) {
+        const removed = fish.filter(function (f) { return !ids[f.id]; });
+        removed.forEach(function (f) {
+          archiveFish(f, ev.at || simTimeMs);
+          if (!shareMeta) shareMeta = newShareMeta();
+          shareMeta.tombs[f.id] = Math.max(shareMeta.tombs[f.id] || 0, ev.at || simTimeMs);
+        });
+        if (removed.length) {
+          fish.splice.apply(fish, [0, fish.length].concat(fish.filter(function (f) { return ids[f.id]; })));
+        }
+      }
+      if (ev.fishAt && shareMeta) {
+        Object.keys(ev.fishAt).forEach(function (id) {
+          shareMeta.fishAt[id] = Math.max(shareMeta.fishAt[id] || 0, ev.fishAt[id]);
+        });
+      }
+      if (typeof ev.allowBabies === 'boolean') allowBabies = ev.allowBabies;
+      updateHUD();
+      save();
+    } else if (ev.type === 'birth') {
+      if (ev.from === liveDeviceId()) return;
+      (ev.fish || []).forEach(function (saved) { simApplyFishFields(saved); });
+      updateHUD();
+      save();
+    }
+  }
+
   // ---- Layout -------------------------------------------------------------
   function setFont(size) { ctx.font = size + 'px ' + FONT; }
 
