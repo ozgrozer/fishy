@@ -355,6 +355,13 @@
       -webkit-user-select: text; user-select: text; touch-action: manipulation;
     }
     .share-message { color: #8faeae; margin: 8px 0 0; line-height: 1.4; min-height: 1.2em; }
+    .share-live { color: #7ee787; margin: 8px 0 0; font-size: 12px; }
+    .share-live[hidden] { display: none; }
+    #live-dot {
+      position: absolute; top: 2px; left: 1px; width: 5px; height: 5px;
+      border-radius: 50%; background: #7ee787; pointer-events: none;
+    }
+    #live-dot[hidden] { display: none; }
     .share-message:empty { display: none; }
     #share-delete, #share-delete-yes { color: #ff8b8b; border-color: #a65b5b; }
     #tank-notice {
@@ -443,7 +450,7 @@
             <path d="M9.7 3h4.6l.5 2.3 1.8 1 2.2-.9 2.3 4-1.8 1.6v2l1.8 1.6-2.3 4-2.2-.9-1.8 1-.5 2.3H9.7l-.5-2.3-1.8-1-2.2.9-2.3-4 1.8-1.6v-2L2.9 9.4l2.3-4 2.2.9 1.8-1z"/>
             <circle cx="12" cy="12" r="3"/>
           </svg>
-        <span id="journal-dot" class="journal-dot" aria-hidden="true" hidden></span></button>
+        <span id="journal-dot" class="journal-dot" aria-hidden="true" hidden></span><span id="live-dot" aria-hidden="true" hidden></span></button>
         <section class="stats fish0" aria-label="First fish">
           <div class="name"></div>
           <div class="stat"><span class="label">HUNGER</span><span class="bar" role="meter" aria-label="Fullness" aria-valuemin="0" aria-valuemax="100"></span></div>
@@ -529,6 +536,7 @@
             <button id="share-delete-no" type="button">[cancel]</button>
           </div>
         </div>
+        <p class="share-live" id="share-live" hidden></p>
         <p class="share-message" id="share-message"></p>
       </div>
        </section>
@@ -5103,6 +5111,7 @@
     });
   }
 
+
   // ---- Live sync (Realtime broadcast + presence) ---------------------------
   // Realtime only accelerates the shared tank. The event log and REST merge
   // stay the source of truth, so the aquarium keeps working if this is down.
@@ -5808,7 +5817,6 @@
     liveRemember(p.sid);
     liveBroadcast('food', { id: p.sid, x: W ? p.x / W : 0, y: H ? p.y / H : 0, t: p.bornAt });
   }
-
 
   // ---- Aquarium sound (this phone only) -----------------------------------
   const SOUND_KEY = 'fishy.sound.v1';
