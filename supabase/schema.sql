@@ -142,7 +142,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $$
 declare
   c text := public.fishy_normalize_code(p_code);
   deleted text;
@@ -161,7 +161,7 @@ begin
   end if;
   return jsonb_build_object('ok', false, 'error', 'not_allowed');
 end;
-$;
+$$;
 
 -- Gives an owner token to a tank shared before deletion was added.
 -- Works only once: returns null if the tank already has an owner or does not exist.
@@ -170,7 +170,7 @@ returns text
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $$
 declare
   c text := public.fishy_normalize_code(p_code);
   token text;
@@ -185,7 +185,7 @@ begin
   if found then return token; end if;
   return null;
 end;
-$;
+$$;
 
 revoke all on function public.fishy_normalize_code(text) from public, anon, authenticated;
 revoke all on function public.create_tank(jsonb) from public, authenticated;
