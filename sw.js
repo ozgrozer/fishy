@@ -3,7 +3,7 @@
 
 const SCOPE = self.registration.scope;
 const CACHE_PREFIX = 'fishy-' + new URL(SCOPE).pathname + '-';
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const HOME = new URL('index.html', SCOPE).href;
 const ASSETS = [
