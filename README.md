@@ -35,6 +35,8 @@ Sharing stays off until someone taps **[share this tank]** or **[join a tank]**,
 
 The phone that first shared a tank has a **[delete shared tank]** button. Deleting removes the shared tank from the database for everyone, and each phone keeps its current fish as a local tank and stops syncing.
 
+A shared tank that no phone has opened for 90 days is deleted from the database automatically. Phones that later try to sync it keep their current fish locally and stop syncing.
+
 The database table is private (see [`supabase/schema.sql`](supabase/schema.sql) for the reference schema). Phones can only read or update a tank through the `create_tank`, `get_tank`, and `put_tank` functions, and only if they know its code. `delete_tank` also requires the owner token, which is stored only on the creator's phone. The database stores only a hash of that token.
 
 Play at https://ozgrozer.github.io/fishy/
