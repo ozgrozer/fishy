@@ -2016,7 +2016,16 @@
     DECOR_TYPES.forEach(function (item) {
       const choice = decorations[item.id];
       if (!choice.on) return;
-      const x = decorX(choice.pos, S * 6);
+      const mates = DECOR_TYPES.filter(function (other) {
+        return decorations[other.id].on && decorations[other.id].pos === choice.pos;
+      });
+      const slot = mates.indexOf(item);
+      let x = decorX(choice.pos, S * 6);
+      if (mates.length > 1) {
+        const span = Math.min(W * 0.28, S * 7);
+        x += (slot - (mates.length - 1) / 2) * (span / Math.max(1, mates.length - 1)) * (mates.length > 2 ? 1.15 : 1);
+        x = clamp(x, S * 3.2, W - S * 3.2);
+      }
       ctx.globalAlpha = 0.9;
       if (item.id === 'castle') {
         text(' /\\_/\\ ', x, floor - size * 2.1, '#a6a0c8', size);
