@@ -162,6 +162,7 @@
     #settings-clean { border: 1px dashed #55d6e8; padding: 7px 12px; min-height: 38px; color: #55d6e8; }
     button:disabled { opacity: 0.35; cursor: default; }
     .option-toggle { display: block; width: 100%; text-align: left; margin-top: 10px; padding: 7px; border: 1px dashed #397d86; color: #8faeae; }
+    .option-toggle[hidden] { display: none; }
     .option-toggle[aria-pressed="true"] { color: #7ee787; border-color: #7ee787; }
     .sex-choice { display: flex; gap: 6px; margin-top: 6px; }
     .sex-choice button { border: 1px solid #397d86; padding: 4px 9px; min-height: 30px; color: #8faeae; }
@@ -239,7 +240,8 @@
         <span id="fish-count"></span>
       </div>
       <button id="allow-babies" class="option-toggle" type="button" aria-pressed="true">[x] Allow babies</button>
-      <button id="real-weather" class="option-toggle" type="button" aria-pressed="false">[ ] Use real weather</button>
+      <button id="show-sky" class="option-toggle" type="button" aria-pressed="false">[ ] Show sky &amp; weather</button>
+      <button id="real-weather" class="option-toggle" type="button" aria-pressed="false" hidden>[ ] Use real weather</button>
       <p class="help">Friends, play, sleep, and twice-daily meals keep fish happy.<br>Clean about weekly; cleaning removes leftover food.</p>
       <div class="actions">
         <button id="cancel" type="button">[cancel]</button>
@@ -580,10 +582,16 @@
   const MAX_FISH = 12;
   let babiesDraft = true;
   let weatherDraft = false;
+  let skyDraft = false;
+  let showSky = false;
   function updateWeatherToggle() {
     const button = document.getElementById('real-weather');
     button.setAttribute('aria-pressed', weatherDraft ? 'true' : 'false');
     button.textContent = (weatherDraft ? '[x] ' : '[ ] ') + 'Use real weather';
+    button.hidden = !skyDraft;
+    const sky = document.getElementById('show-sky');
+    sky.setAttribute('aria-pressed', skyDraft ? 'true' : 'false');
+    sky.textContent = (skyDraft ? '[x] ' : '[ ] ') + 'Show sky & weather';
   }
   function updateBabiesToggle() {
     const button = document.getElementById('allow-babies');
@@ -623,7 +631,7 @@
     return 'sunny';
   }
   function currentWeather() {
-    if (useRealWeather && realWeather && Date.now() - realWeather.time < 3 * 3600000 && navigator.onLine !== false) {
+    if (showSky && useRealWeather && realWeather && Date.now() - realWeather.time < 3 * 3600000 && navigator.onLine !== false) {
       return weatherFromCode(realWeather.code);
     }
     return simulatedWeather(new Date());
@@ -649,11 +657,12 @@
   }
 
   function requestRealWeather() {
-    if (!useRealWeather || weatherBusy || !navigator.geolocation) return;
+    if (!showSky || !useRealWeather || weatherBusy || !navigator.geolocation) return;
     if (navigator.onLine === false) return;
     if (realWeather && Date.now() - realWeather.time < 3600000) return;
     weatherBusy = true;
     navigator.geolocation.getCurrentPosition(function (pos) {
+      if (!showSky || !useRealWeather) { weatherBusy = false; return; }
       const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.coords.latitude.toFixed(3)
         + '&longitude=' + pos.coords.longitude.toFixed(3) + '&current=weather_code';
       fetch(url).then(function (res) { return res.json(); }).then(function (data) {
@@ -822,6 +831,7 @@
       lastStats = Math.min(data.savedAt, Date.now());
     }
     allowBabies = data.allowBabies !== false;
+    showSky = data.showSky === true;
     useRealWeather = data.useRealWeather === true;
     if (data.realWeather && typeof data.realWeather.code === 'number' && typeof data.realWeather.time === 'number') {
       realWeather = { code: data.realWeather.code, at: data.realWeather.time };
@@ -918,6 +928,7 @@
       savedAt: Date.now(),
       water: water,
       allowBabies: allowBabies,
+      showSky: showSky,
       useRealWeather: useRealWeather,
       realWeather: realWeather,
       babyNoticeUntil: babyNoticeUntil,
@@ -2114,7 +2125,7 @@
     ctx.rect(S * 0.8, S * 0.8, Math.max(0, W - S * 1.6), Math.max(0, H - S * 1.6));
     ctx.clip();
 
-    drawSky();
+    if (showSky) drawSky();
     drawWater();
     // Nothing in the water should overlap the HUD along the bottom.
     ctx.beginPath();
@@ -2489,6 +2500,7 @@
       return { fish: f, name: f.name, color: f.color, sex: f.sex };
     });
     babiesDraft = allowBabies;
+    skyDraft = showSky;
     weatherDraft = useRealWeather;
     updateWeatherToggle();
     updateBabiesToggle();
@@ -2507,7 +2519,13 @@
     resize();
   }
 
+  document.getElementById('show-sky').addEventListener('click', function () {
+    skyDraft = !skyDraft;
+    updateWeatherToggle();
+  });
+
   document.getElementById('real-weather').addEventListener('click', function () {
+    if (!skyDraft) return;
     weatherDraft = !weatherDraft;
     updateWeatherToggle();
     // Ask for location only when the person turns real weather on.
@@ -2616,6 +2634,7 @@
       if (f.sex !== 'female') { f.pregnantAt = 0; f.pregnantBy = -1; }
     });
     allowBabies = babiesDraft;
+    showSky = skyDraft;
     useRealWeather = weatherDraft;
     if (useRealWeather) requestRealWeather();
     changedSinceStart = true;
@@ -2704,8 +2723,8 @@
     advanceStats();
     updateHUD();
     startupComplete = true;
-    if (useRealWeather) requestRealWeather();
-    setInterval(function () { if (useRealWeather) requestRealWeather(); }, 3600000);
+    if (showSky && useRealWeather) requestRealWeather();
+    setInterval(function () { if (showSky && useRealWeather) requestRealWeather(); }, 3600000);
     resize();
     save();
     window.requestAnimationFrame(frame);
