@@ -1050,6 +1050,7 @@
         [mother.id].concat(fatherRecord ? [fatherRecord.id] : []).concat(newborn.map(function (b) { return b.id; })),
         namesList(parents) + ' had ' + newborn.length + (newborn.length === 1 ? ' baby: ' : ' babies: ') + namesList(newborn) + '.', false);
     }
+    if (newborn.length) liveBroadcastBirth(newborn);
     mother.pregnantAt = 0;
     mother.pregnantBy = -1;
     mother.pregnantFather = null;
@@ -2500,11 +2501,12 @@
     }
   }
 
-  function dropFood(x, y) {
+  function dropFood(x, y, sid) {
     advanceStats();
     // Keep pellets inside the water, where the fish can reach them.
     const p = {
       id: nextId++,
+      sid: sid || randomToken(),
       bornAt: Date.now(),
       x: clamp(x, S * 1.4, W - S * 1.4),
       y: clamp(y, S * 1.2, floorY()),
@@ -2535,6 +2537,7 @@
     }
 
     foods.push(p);
+    liveAfterLocalFood(p);
     soundFood(p.x);
     changedSinceStart = true;
     save();
@@ -2640,7 +2643,12 @@
     f.full = clamp(f.full + CONFIG.foodFullness, 0, 100);
     f.happy = clamp(f.happy + (overfed ? -(CONFIG.overfeedHappiness + traitStrength(f, 'greedy')) : CONFIG.foodHappiness), 0, 100);
     f.eaten += 1;
-    noteShareEvent('feed', f.id, isNight());
+    const feedEventId = noteShareEvent('feed', f.id, isNight());
+    if (feedEventId && !liveApplying) {
+      liveRemember(feedEventId);
+      liveBroadcast('eat', { id: feedEventId, pellet: p.sid || '', fish: f.id, t: Date.now(), night: isNight() });
+      liveNoteLocalChange();
+    }
     f.chew = 0.35;
     soundEat(f.x);
     f.food = null;
@@ -2701,7 +2709,12 @@
     });
     journalDaily('clean', Date.now(), [], 'The tank was cleaned.');
     changedSinceStart = true;
-    noteShareEvent('clean', -1, false);
+    const cleanEventId = noteShareEvent('clean', -1, false);
+    if (cleanEventId && !liveApplying) {
+      liveRemember(cleanEventId);
+      liveBroadcast('clean', { id: cleanEventId, t: Date.now() });
+      liveNoteLocalChange();
+    }
     save();
     markSyncDirty();
     updateHUD();
@@ -3688,6 +3701,7 @@
     renamedSinceStart = true;
     save();
     markSyncDirty();
+    liveBroadcastSettings();
     updateHUD();
     closeRename();
   });
@@ -4138,10 +4152,12 @@
     pushTimer = setTimeout(function () { pushTimer = null; syncNow('push'); }, SYNC_PUSH_DELAY);
   }
   function noteShareEvent(kind, fishId, applied) {
-    if (!syncActive()) return;
+    if (!syncActive()) return '';
     if (!shareMeta) shareMeta = newShareMeta();
-    shareMeta.events.push({ id: randomToken(), k: kind, t: Date.now(), f: typeof fishId === 'number' ? fishId : -1, a: applied ? 1 : 0 });
+    const id = randomToken();
+    shareMeta.events.push({ id: id, k: kind, t: Date.now(), f: typeof fishId === 'number' ? fishId : -1, a: applied ? 1 : 0 });
     pruneShareMeta(shareMeta, Date.now());
+    return id;
   }
   function currentIds() {
     return fish.map(function (f) { return f.id; });
