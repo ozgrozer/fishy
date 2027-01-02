@@ -3922,7 +3922,6 @@
   let audioCleanBursts = 0;
   let audioCleanClock = 0;
   let audioResumePending = false;
-  let audioGurgleClock = 2;
   const audioSway = [null, null];
   const audioSwayCount = [0, 0];
   const AUDIO_MAX_VOICES = 6;
@@ -4229,25 +4228,10 @@
       gain.gain.value = 0.0001;
       gain.gain.setValueAtTime(0.0001, audio.currentTime);
       gain.gain.setValueAtTime(0.0001, now);
-      if (options.gurgle) {
-        const steps = 3;
-        const step = duration / steps;
-        for (let i = 0; i < steps; i++) {
-          const t = now + i * step;
-          const f = startFreq * [1, 1.22, 0.88][i];
-          source.frequency.cancelScheduledValues(t);
-          source.frequency.setValueAtTime(f, t);
-          source.frequency.exponentialRampToValueAtTime(f * 1.5, t + step * 0.9);
-          gain.gain.setValueAtTime(0.0001, t);
-          gain.gain.linearRampToValueAtTime(volume * [1, 0.85, 0.75][i], t + 0.018);
-          gain.gain.exponentialRampToValueAtTime(0.0001, t + step);
-        }
-      } else {
-        const attack = Math.min(duration * 0.3, options.attack || 0.012);
-        gain.gain.linearRampToValueAtTime(volume, now + attack);
-        if (options.smooth) gain.gain.linearRampToValueAtTime(0.0001, now + duration);
-        else gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-      }
+      const attack = Math.min(duration * 0.3, options.attack || 0.012);
+      gain.gain.linearRampToValueAtTime(volume, now + attack);
+      if (options.smooth) gain.gain.linearRampToValueAtTime(0.0001, now + duration);
+      else gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
       last.connect(gain);
       last = gain;
       nodes.push(gain);
@@ -4279,12 +4263,6 @@
   function soundBubble(b) {
     if (!audioReady()) return;
     const night = lightLevel() < 0.35;
-    if (audioGurgleClock <= 0 && audioCleanBursts === 0 && audioVoices.length < 5) {
-      if (soundGurgle(b.x)) {
-        audioGurgleClock = night ? rand(7, 11) : rand(3.2, 6.5);
-        return;
-      }
-    }
     if (!audioThrottleCheck('bubble', night ? 1100 : 240)) return;
     if (night && Math.random() < 0.55) {
       audioThrottle('bubble', 1100);
@@ -4296,12 +4274,6 @@
     const murk = clamp((100 - water) / 100, 0, 1);
     const base = (450 + (1 - size) * 180 + clamp(1 - b.y / Math.max(1, H), 0, 1) * 70) * (1 - 0.12 * murk);
     audioVoice('sine', b.x, base, base * 1.6, 0.12 + size * 0.06, 0.205 + size * 0.02, { type: 'bubble', attack: 0.015 });
-  }
-
-  function soundGurgle(x) {
-    const murk = clamp((100 - water) / 100, 0, 1);
-    const base = rand(340, 420) * (1 - 0.12 * murk);
-    return audioVoice('triangle', x, base, base * 1.4, 0.39, 0.205, { type: 'gurgle', gurgle: true });
   }
 
   function audioThrottleCheck(name, interval) {
@@ -4349,7 +4321,6 @@
     if (!audio || !soundEnabled || document.hidden) return;
     cleanFinishedAudioVoices();
     updateAudioMix(dt);
-    audioGurgleClock -= dt;
     const night = lightLevel() < 0.35;
     for (let i = 0; i < 2; i++) {
       const phase = Math.sin(elapsed * 1.25 + (i === 1 ? 1.8 : 0));
