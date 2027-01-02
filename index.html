@@ -2311,10 +2311,19 @@
     if (feed && !wasFollow && !moved) dropAt(cx, cy);
   }
 
+  function inSettings(e) {
+    let el = e.target;
+    while (el) {
+      if (el === modal) return true;
+      el = el.parentNode;
+    }
+    return false;
+  }
+
   // Every tap on the main screen drops food, including the HUD and outer edges.
   // Only the settings gear and its dialog are excluded.
   function isFeedEvent(e) {
-    if (!W || modal.classList.contains('open')) return false;
+    if (!W || modal.classList.contains('open') || inSettings(e)) return false;
     let el = e.target;
     while (el) {
       if (el.id === 'settings' || el.id === 'clean' || el.id === 'modal') return false;
@@ -2330,6 +2339,7 @@
     if (t) startPress(t.clientX, t.clientY, t.identifier, false);
   }, { passive: false });
   document.addEventListener('touchmove', function (e) {
+    if (inSettings(e)) return;
     if (!press.down || press.mouse) return;
     for (let i = 0; i < e.changedTouches.length; i++) {
       if (e.changedTouches[i].identifier === press.id) {
@@ -2338,6 +2348,10 @@
     }
   }, { passive: false });
   document.addEventListener('touchend', function (e) {
+    if (inSettings(e)) {
+      if (press.down && !press.mouse) endPress(false);
+      return;
+    }
     if (!press.down || press.mouse) {
       if (isFeedEvent(e)) {
         e.preventDefault();
@@ -2370,16 +2384,18 @@
     if (isFeedEvent(e)) e.preventDefault();
   });
   document.addEventListener('touchmove', function (e) {
-    // Allow scrolling the fish list inside settings, but not the page behind it.
-    let el = e.target;
-    while (el) {
-      if (el === fishList) return;
-      el = el.parentNode;
-    }
+    // Allow native scrolling anywhere inside settings, but not the page behind it.
+    if (inSettings(e)) return;
     if (e.cancelable) e.preventDefault();
   }, { passive: false });
-  document.addEventListener('gesturestart', function (e) { e.preventDefault(); }, { passive: false });
-  document.addEventListener('dblclick', function (e) { e.preventDefault(); }, { passive: false });
+  document.addEventListener('gesturestart', function (e) {
+    if (!inSettings(e)) e.preventDefault();
+  }, { passive: false });
+  document.addEventListener('dblclick', function (e) {
+    // Let double taps select text in settings inputs.
+    if (inSettings(e)) return;
+    e.preventDefault();
+  }, { passive: false });
 
   let previousFocus = null;
   let drafts = [];
