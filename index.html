@@ -3901,7 +3901,8 @@
   const RESTORED_BACKUP_KEY = 'fishy.backup.restored.v1';
   const SYNC_NOTICE_KEY = 'fishy.sync.notice.v1';
   const SYNC_PUSH_DELAY = 3000;
-  const SYNC_PULL_INTERVAL = 45000;
+  const SYNC_PULL_INTERVAL = 60000;
+  const SYNC_LIVE_SAFETY_MS = 600000;
   const SYNC_EVENT_KEEP_MS = 14 * DAY_MS;
   const SYNC_TOMBSTONE_KEEP_MS = 90 * DAY_MS;
 
@@ -5103,7 +5104,12 @@
       if (syncActive()) syncNow('open');
       liveRefresh();
       setInterval(function () {
-        if (syncActive() && !document.hidden) syncNow('interval');
+        if (!syncActive() || document.hidden) return;
+        if (liveReady()) {
+          if (Date.now() - (syncInfo.syncedAt || 0) >= SYNC_LIVE_SAFETY_MS) syncNow('safety');
+          return;
+        }
+        syncNow('interval');
       }, SYNC_PULL_INTERVAL);
     }, function () {
       bindShareUi();
@@ -6394,7 +6400,6 @@
     lastFrame = 0;
     updateHUD();
     save();
-    if (!document.hidden && syncActive()) syncNow('visible');
     liveRefresh();
   });
   window.addEventListener('pagehide', function () { save(); liveStop(true); });
