@@ -1138,7 +1138,8 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Geometric mean keeps character sizes similar in portrait and landscape.
-    S = Math.round(clamp(Math.sqrt(W * H) / 24, 13, 34));
+    // No upper cap: fish, bubbles, food and labels keep growing on large screens.
+    S = Math.max(13, Math.round(Math.sqrt(W * H) / 24));
     // Slightly smaller fish reduce crowding in a fuller aquarium.
     fishSize = Math.round(S * (fish.length >= 5 ? 1.15 : 1.4));
     setFont(fishSize);
