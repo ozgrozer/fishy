@@ -1203,7 +1203,9 @@
   function journalFeeding(f, now, wasVeryHungry) {
     const day = dayKey(now);
     if (feedStreak.day === day || (feedStreak.day && feedStreak.day > day)) return;
-    const onTime = !wasVeryHungry && now - f.lastFed <= CONFIG.missedMealHours * 3600000;
+    let lastTankFeed = feedStreak.time || f.lastFed;
+    fish.forEach(function (other) { lastTankFeed = Math.max(lastTankFeed, other.lastFed || 0); });
+    const onTime = now - lastTankFeed <= CONFIG.missedMealHours * 3600000;
     if (!onTime) {
       feedStreak = { day: day, count: 0, time: now };
       return;
