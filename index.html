@@ -617,7 +617,7 @@
   }
   let allowBabies = true;
   let useRealWeather = false;
-  let realWeather = null; // { code: number, at: number }
+  let realWeather = null; // { code: number, time: number }
   let weatherBusy = false;
 
   function dayNumber(d) {
@@ -648,7 +648,7 @@
     return 'sunny';
   }
   function currentWeather() {
-    if (useRealWeather && realWeather && Date.now() - realWeather.at < 3 * 3600000 && navigator.onLine !== false) {
+    if (useRealWeather && realWeather && Date.now() - realWeather.time < 3 * 3600000 && navigator.onLine !== false) {
       return weatherFromCode(realWeather.code);
     }
     return simulatedWeather(new Date());
@@ -676,7 +676,7 @@
   function requestRealWeather() {
     if (!useRealWeather || weatherBusy || !navigator.geolocation) return;
     if (navigator.onLine === false) return;
-    if (realWeather && Date.now() - realWeather.at < 3600000) return;
+    if (realWeather && Date.now() - realWeather.time < 3600000) return;
     weatherBusy = true;
     navigator.geolocation.getCurrentPosition(function (pos) {
       const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.coords.latitude.toFixed(3)
@@ -685,7 +685,7 @@
         const code = data && data.current && typeof data.current.weather_code === 'number'
           ? data.current.weather_code : null;
         if (code !== null) {
-          realWeather = { code: code, at: Date.now() };
+          realWeather = { code: code, time: Date.now() };
           save();
         }
         weatherBusy = false;
@@ -848,8 +848,8 @@
     }
     allowBabies = data.allowBabies !== false;
     useRealWeather = data.useRealWeather === true;
-    if (data.realWeather && typeof data.realWeather.code === 'number' && typeof data.realWeather.at === 'number') {
-      realWeather = { code: data.realWeather.code, at: data.realWeather.at };
+    if (data.realWeather && typeof data.realWeather.code === 'number' && typeof data.realWeather.time === 'number') {
+      realWeather = { code: data.realWeather.code, at: data.realWeather.time };
     }
     babyNoticeUntil = typeof data.babyNoticeUntil === 'number' && isFinite(data.babyNoticeUntil)
       ? data.babyNoticeUntil : 0;
@@ -2831,6 +2831,8 @@
     advanceStats();
     updateHUD();
     startupComplete = true;
+    if (useRealWeather) requestRealWeather();
+    setInterval(function () { if (useRealWeather) requestRealWeather(); }, 3600000);
     resize();
     save();
     window.requestAnimationFrame(frame);
