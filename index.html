@@ -3129,7 +3129,8 @@
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'delete-fish';
-      remove.textContent = '[delete]';
+      remove.textContent = '[x]';
+      remove.title = 'Delete ' + (draft.name || 'fish ' + (index + 1));
       remove.setAttribute('aria-label', 'Delete ' + (draft.name || 'fish ' + (index + 1)));
       remove.disabled = drafts.length <= 1;
       remove.addEventListener('click', function () {
@@ -3144,6 +3145,17 @@
 
       top.appendChild(preview);
       top.appendChild(input);
+      if (draft.fish) {
+        const meta = document.createElement('span');
+        meta.className = 'fish-meta';
+        if (draft.fish.pregnantAt) {
+          meta.className += ' pregnancy-marker';
+          meta.textContent = 'pregnant';
+        } else {
+          meta.textContent = ageText(draft.fish) + ' · ' + stageName(draft.fish);
+        }
+        top.appendChild(meta);
+      }
       top.appendChild(remove);
       row.appendChild(top);
 
@@ -3182,7 +3194,28 @@
       ['male', 'female'].forEach(function (sex) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.textContent = sex === 'male' ? 'male' : 'female';
+        const svgNS = 'http://www.w3.org/2000/svg';
+        const icon = document.createElementNS(svgNS, 'svg');
+        icon.setAttribute('viewBox', '0 0 24 24');
+        icon.setAttribute('width', '18');
+        icon.setAttribute('height', '18');
+        icon.setAttribute('aria-hidden', 'true');
+        icon.setAttribute('focusable', 'false');
+        icon.setAttribute('fill', 'none');
+        icon.setAttribute('stroke', 'currentColor');
+        icon.setAttribute('stroke-width', '2.2');
+        icon.setAttribute('stroke-linecap', 'square');
+        const circle = document.createElementNS(svgNS, 'circle');
+        circle.setAttribute('cx', sex === 'male' ? '10' : '12');
+        circle.setAttribute('cy', sex === 'male' ? '14' : '9');
+        circle.setAttribute('r', '5.5');
+        const line = document.createElementNS(svgNS, 'path');
+        line.setAttribute('d', sex === 'male' ? 'M14 10L21 3M15 3H21V9' : 'M12 14.5V22M8 18.5H16');
+        icon.appendChild(circle);
+        icon.appendChild(line);
+        button.appendChild(icon);
+        button.title = sex;
+        button.setAttribute('aria-label', 'Fish ' + (index + 1) + ' ' + sex);
         button.setAttribute('aria-pressed', draft.sex === sex ? 'true' : 'false');
         button.addEventListener('click', function () {
           draft.sex = sex;
@@ -3192,71 +3225,55 @@
         });
         sexes.appendChild(button);
       });
-      if (draft.fish && draft.fish.pregnantAt) {
-        const marker = document.createElement('span');
-        marker.className = 'pregnancy-marker';
-        marker.textContent = 'pregnant';
-        sexes.appendChild(marker);
-      }
-      row.appendChild(sexes);
 
-      const personality = document.createElement('div');
-      personality.className = 'personality-editor';
-      const summary = document.createElement('div');
-      summary.className = 'personality-summary';
       const controls = document.createElement('div');
       controls.className = 'personality-controls';
+      controls.appendChild(sexes);
 
-      function traitSelect(label, secondary) {
-        const wrap = document.createElement('label');
-        wrap.appendChild(document.createTextNode(label));
+      function traitSelect(secondary) {
+        const wrap = document.createElement('div');
+        wrap.className = secondary ? 'trait-select trait-select-secondary' : 'trait-select';
         const select = document.createElement('select');
         select.className = secondary ? 'trait-secondary' : 'trait-primary';
         select.setAttribute('aria-label', (secondary ? 'Secondary' : 'Primary') + ' personality for fish ' + (index + 1));
         if (secondary) {
           const none = document.createElement('option');
           none.value = '';
-          none.textContent = 'none';
+          none.textContent = '2nd: none';
           select.appendChild(none);
         }
         TRAITS.forEach(function (t) {
           const option = document.createElement('option');
           option.value = t;
-          option.textContent = t;
+          option.textContent = secondary ? '+ ' + t : t;
           select.appendChild(option);
         });
         select.value = secondary ? (draft.trait2 || '') : (draft.trait || '');
+        const arrow = document.createElement('span');
+        arrow.className = 'trait-arrow';
+        arrow.setAttribute('aria-hidden', 'true');
+        const arrowMark = document.createElement('span');
+        arrowMark.className = 'trait-arrow-mark';
+        arrow.appendChild(arrowMark);
         wrap.appendChild(select);
+        wrap.appendChild(arrow);
         controls.appendChild(wrap);
         return select;
       }
-      const primary = traitSelect('personality', false);
-      const secondary = traitSelect('a little', true);
-      function refreshPersonality() {
-        summary.textContent = (draft.name || defaultName(index)) + ' · ' + draft.sex + ' · ' +
-          (draft.trait ? traitLabel(draft) : 'chosen when added');
-      }
+      const primary = traitSelect(false);
+      const secondary = traitSelect(true);
       primary.addEventListener('change', function () {
         draft.trait = primary.value;
         if (draft.trait2 === draft.trait) {
           draft.trait2 = '';
           secondary.value = '';
         }
-        refreshPersonality();
       });
       secondary.addEventListener('change', function () {
         if (secondary.value && secondary.value === draft.trait) secondary.value = draft.trait2 || '';
         draft.trait2 = secondary.value;
-        refreshPersonality();
       });
-      input.addEventListener('input', refreshPersonality);
-      Array.prototype.forEach.call(sexes.querySelectorAll('button'), function (button) {
-        button.addEventListener('click', refreshPersonality);
-      });
-      refreshPersonality();
-      personality.appendChild(summary);
-      personality.appendChild(controls);
-      row.appendChild(personality);
+      row.appendChild(controls);
       fishList.appendChild(row);
     });
     document.getElementById('add-fish').disabled = drafts.length >= MAX_FISH;
