@@ -173,6 +173,29 @@
     .actions button { border: 1px dashed #55d6e8; padding: 7px 14px; min-height: 38px; }
     #save { color: #7ee787; border-color: #7ee787; }
 
+    .share-section { border-top: 1px dashed #234b50; margin-top: 12px; padding-top: 8px; font-size: 12px; }
+    .share-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .share-title { color: #55d6e8; }
+    .share-status { color: #8faeae; text-align: right; }
+    .share-status[data-state="synced"] { color: #7ee787; }
+    .share-status[data-state="error"] { color: #ff8b8b; }
+    .share-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .share-row button, .share-advanced > button { border: 1px dashed #55d6e8; color: #55d6e8; padding: 7px 10px; min-height: 38px; }
+    .share-row button[hidden], .share-panel[hidden], .share-advanced > button[hidden], .share-advanced-fields[hidden] { display: none; }
+    .share-code { margin-top: 8px; font-size: 26px; letter-spacing: 2px; color: #f2f0e8; text-align: center; -webkit-user-select: text; user-select: text; }
+    .share-panel { margin-top: 8px; border: 1px solid #234b50; padding: 8px; }
+    .share-panel p { margin: 0 0 8px; line-height: 1.4; color: #f2f0e8; }
+    .share-panel input, .share-advanced-fields input {
+      display: block; width: 100%; background: #000; color: inherit; border: 1px solid #397d86;
+      border-radius: 0; padding: 6px 8px; font-size: 16px; margin-top: 6px;
+      -webkit-user-select: text; user-select: text; touch-action: manipulation;
+    }
+    .share-message { color: #8faeae; margin: 8px 0 0; line-height: 1.4; min-height: 1.2em; }
+    .share-message:empty { display: none; }
+    .share-advanced { margin-top: 8px; }
+    .share-advanced > button { border-color: #397d86; color: #8faeae; font-size: 12px; }
+    .share-advanced-fields label { display: block; margin-top: 6px; color: #8faeae; }
+
     @media (orientation: landscape) {
       header {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -240,6 +263,45 @@
       <button id="show-sky" class="option-toggle" type="button" aria-pressed="false">[ ] Show sky &amp; weather</button>
       <button id="real-weather" class="option-toggle" type="button" aria-pressed="false" hidden>[ ] Use real weather</button>
       <p class="help">Friends, play, sleep, and twice-daily meals keep fish happy.<br>Clean about weekly; cleaning removes leftover food.</p>
+      <div class="share-section" id="share-section">
+        <div class="share-head"><span class="share-title">&gt; shared tank</span><span class="share-status" id="share-status" aria-live="polite"></span></div>
+        <div class="share-code" id="share-code" hidden></div>
+        <div class="share-row">
+          <button id="share-start" type="button">[share this tank]</button>
+          <button id="share-join" type="button">[join a tank]</button>
+          <button id="share-copy" type="button" hidden>[copy code]</button>
+          <button id="share-now" type="button" hidden>[sync now]</button>
+          <button id="share-leave" type="button" hidden>[leave shared tank]</button>
+          <button id="share-restore" type="button" hidden>[restore previous tank]</button>
+        </div>
+        <div class="share-panel" id="share-join-panel" hidden>
+          <label for="share-join-code">Enter the tank code:</label>
+          <input id="share-join-code" type="text" maxlength="20" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="FISH-XXXXXXXX">
+          <div class="share-row">
+            <button id="share-join-next" type="button">[continue]</button>
+            <button id="share-join-cancel" type="button">[cancel]</button>
+          </div>
+        </div>
+        <div class="share-panel" id="share-confirm-panel" hidden>
+          <p id="share-confirm-text"></p>
+          <div class="share-row">
+            <button id="share-confirm-yes" type="button">[yes, join]</button>
+            <button id="share-confirm-no" type="button">[cancel]</button>
+          </div>
+        </div>
+        <p class="share-message" id="share-message"></p>
+        <div class="share-advanced">
+          <button id="share-advanced-toggle" type="button" aria-expanded="false">[advanced: sync server]</button>
+          <div class="share-advanced-fields" id="share-advanced-fields" hidden>
+            <label>Supabase URL<input id="share-server-url" type="url" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="https://your-project.supabase.co"></label>
+            <label>Supabase anon key<input id="share-server-key" type="text" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="anon or publishable key"></label>
+            <div class="share-row">
+              <button id="share-server-save" type="button">[use this server]</button>
+              <button id="share-server-reset" type="button">[use default server]</button>
+            </div>
+          </div>
+        </div>
+      </div>
       <div class="actions">
         <button id="cancel" type="button">[cancel]</button>
         <button id="save" type="submit">[save]</button>
