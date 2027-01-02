@@ -217,6 +217,11 @@
     .sex-choice { display: flex; gap: 6px; margin-top: 6px; }
     .sex-choice button { border: 1px solid #397d86; padding: 4px 9px; min-height: 30px; color: #8faeae; }
     .sex-choice button[aria-pressed="true"] { color: #000; background: #55d6e8; }
+    .personality-editor { margin-top: 7px; font-size: 12px; min-width: 0; }
+    .personality-summary { color: #f2f0e8; line-height: 1.4; overflow-wrap: anywhere; word-wrap: break-word; }
+    .personality-controls { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 5px; }
+    .personality-controls label { display: flex; align-items: center; gap: 5px; color: #8faeae; min-width: 0; }
+    .personality-controls select { min-width: 0; max-width: 100%; min-height: 32px; background: #000; color: #55d6e8; border: 1px solid #397d86; border-radius: 0; padding: 3px 5px; font-size: 16px; }
     .pregnancy-marker { color: #ffb6d5; font-size: 11px; margin-left: 5px; }
     .help { color: #8faeae; font-size: 12px; line-height: 1.4; margin: 10px 0; }
     .actions { display: flex; justify-content: flex-end; gap: 10px; }
@@ -480,10 +485,51 @@
   const STAGES = ['fry', 'juvenile', 'young', 'adult', 'big adult'];
   function stageName(f) { return STAGES[stageIndex(f)]; }
 
+  const TRAITS = ['shy', 'playful', 'greedy', 'lazy', 'social'];
+  function validTrait(t) { return TRAITS.indexOf(t) !== -1; }
+  function fishHash(id, salt) {
+    const str = String(id) + ':' + (salt || 'trait');
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+      h ^= h >>> 13;
+    }
+    h ^= h >>> 16;
+    return h >>> 0;
+  }
+  function defaultTraits(id) {
+    const primary = TRAITS[fishHash(id, 'primary') % TRAITS.length];
+    const h = fishHash(id, 'secondary');
+    let secondary = '';
+    if (h % 2 === 0) {
+      const others = TRAITS.filter(function (t) { return t !== primary; });
+      secondary = others[Math.floor(h / 2) % others.length];
+    }
+    return { trait: primary, trait2: secondary };
+  }
+  function traitStrength(f, name) {
+    if (!f) return 0;
+    return (f.trait === name ? 1 : 0) + (f.trait2 === name && f.trait !== name ? 0.35 : 0);
+  }
+  function traitLabel(f) {
+    return f.trait + (f.trait2 ? ' (a little ' + f.trait2 + ')' : '');
+  }
+  function inheritTrait(parents) {
+    const candidates = [];
+    parents.forEach(function (p) {
+      if (p && validTrait(p.trait)) candidates.push(p.trait);
+    });
+    if (candidates.length && Math.random() < 0.85) {
+      return candidates[Math.floor(Math.random() * candidates.length)];
+    }
+    return TRAITS[Math.floor(Math.random() * TRAITS.length)];
+  }
+
   function makeFish(index, id) {
     if (typeof id !== 'number') id = nextFishId;
     nextFishId = Math.max(nextFishId, id + 1);
-    return {
+    const made = {
       id: id, name: defaultName(index), color: defaultColor(index),
       birthAt: Date.now(), growthDays: 0, sizeMm: GROWTH.birthMm,
       full: index === 0 ? 65 : 72,
@@ -498,6 +544,13 @@
       food: null, phase: index * 2.1, chew: 0,
       bubbleTimer: 0, asleep: false, partner: null
     };
+    const traits = defaultTraits(id);
+    made.trait = traits.trait;
+    made.trait2 = traits.trait2;
+    made.traitAt = 0;
+    made.motherId = null;
+    made.fatherId = null;
+    return made;
   }
   const fish = [0, 1].map(function (i) { return makeFish(i, i); });
 
@@ -528,7 +581,7 @@
     const missedAt = f.lastFed + CONFIG.missedMealHours * 3600000;
     const missedHours = Math.max(0, end - Math.max(start, missedAt)) / 3600000;
 
-    let rate = fish.length > 1 ? CONFIG.companyPerHour : -CONFIG.lonelyPerHour;
+    let rate = fish.length > 1 ? CONFIG.companyPerHour * (1 + traitStrength(f, 'social')) : -CONFIG.lonelyPerHour;
     if (!nightSleep) rate -= CONFIG.awakeHappinessPerHour;
     rate -= waterDirt() * CONFIG.dirtyWaterPerHour;
     let change = rate * hours;
@@ -774,11 +827,30 @@
       baby.lastFed = at;
       baby.nextBreedAt = at + DAY_MS;
       baby.color = father && Math.random() < 0.5 ? father.color : mother.color;
+      const parentTraits = father || mother.pregnantFather || null;
+      baby.motherId = mother.id;
+      baby.fatherId = mother.pregnantBy >= 0 ? mother.pregnantBy : null;
+      baby.trait = inheritTrait([mother, parentTraits]);
+      const secondaryRoll = Math.random();
+      baby.trait2 = '';
+      if (secondaryRoll < 0.6) {
+        const secondaryParents = [mother, parentTraits].filter(Boolean).map(function (p) {
+          return { trait: p.trait2 || p.trait };
+        });
+        baby.trait2 = inheritTrait(secondaryParents);
+        if (baby.trait2 === baby.trait) {
+          const alternatives = TRAITS.filter(function (t) { return t !== baby.trait; });
+          baby.trait2 = alternatives[fishHash(baby.id, 'secondary-baby') % alternatives.length];
+          const inherited = secondaryParents.filter(function (p) { return p.trait !== baby.trait; });
+          if (inherited.length) baby.trait2 = inherited[0].trait;
+        }
+      }
       fish.push(baby);
       if (W) placeFish(baby, fish.length - 1);
     }
     mother.pregnantAt = 0;
     mother.pregnantBy = -1;
+    mother.pregnantFather = null;
     mother.lastBirthAt = at;
     mother.nextBreedAt = at + 7 * DAY_MS;
     if (count) babyNoticeUntil = Math.max(babyNoticeUntil, Date.now() + 8000);
@@ -807,10 +879,58 @@
         if (male && Math.random() < BREEDING_CHANCE) {
           female.pregnantAt = at;
           female.pregnantBy = male.id;
+          female.pregnantFather = familyRecord(male, 0);
           if (at + GESTATION_MS <= end) giveBirth(female, at + GESTATION_MS);
         }
       }
     });
+  }
+
+  // Minimal permanent records keep the family tree intact after fish are removed.
+  let familyArchive = [];
+  const FAMILY_LIMIT = 80;
+  function validFishId(id) {
+    return typeof id === 'number' && isFinite(id) && id >= 0 && Math.floor(id) === id;
+  }
+  function familyRecord(f, removedAt) {
+    if (!f) return null;
+    return {
+      id: f.id, name: f.name, color: f.color, sex: f.sex, birthAt: f.birthAt,
+      trait: f.trait, trait2: f.trait2 || '',
+      motherId: validFishId(f.motherId) ? f.motherId : null,
+      fatherId: validFishId(f.fatherId) ? f.fatherId : null,
+      removedAt: removedAt || 0
+    };
+  }
+  function cleanFamilyRecord(r) {
+    if (!r || typeof r !== 'object' || !validFishId(r.id)) return null;
+    const traits = defaultTraits(r.id);
+    return {
+      id: r.id, name: cleanName(r.name, r.id), color: validColor(r.color, r.id),
+      sex: r.sex === 'female' ? 'female' : 'male',
+      birthAt: typeof r.birthAt === 'number' && isFinite(r.birthAt) && r.birthAt > 0 ? r.birthAt : 0,
+      trait: validTrait(r.trait) ? r.trait : traits.trait,
+      trait2: validTrait(r.trait2) && r.trait2 !== (validTrait(r.trait) ? r.trait : traits.trait) ? r.trait2 : '',
+      motherId: validFishId(r.motherId) ? r.motherId : null,
+      fatherId: validFishId(r.fatherId) ? r.fatherId : null,
+      removedAt: typeof r.removedAt === 'number' && isFinite(r.removedAt) ? r.removedAt : 0
+    };
+  }
+  function unionFamily(a, b) {
+    const map = {};
+    (Array.isArray(a) ? a : []).concat(Array.isArray(b) ? b : []).forEach(function (raw) {
+      const r = cleanFamilyRecord(raw);
+      if (!r) return;
+      const key = r.id + ':' + r.birthAt;
+      const old = map[key];
+      if (!old || r.removedAt > old.removedAt) map[key] = r;
+    });
+    return Object.keys(map).map(function (k) { return map[k]; })
+      .sort(function (x, y) { return x.birthAt - y.birthAt || x.id - y.id; })
+      .slice(-FAMILY_LIMIT);
+  }
+  function archiveFish(f, at) {
+    familyArchive = unionFamily(familyArchive, [familyRecord(f, at || Date.now())]);
   }
 
   function validColor(color, index) {
@@ -845,6 +965,14 @@
         ? Math.max(0, Math.floor(saved.eaten)) : 0;
       f.sex = saved.sex === 'male' || saved.sex === 'female'
         ? saved.sex : (i % 2 === 0 ? 'male' : 'female');
+      if (validTrait(saved.trait)) {
+        f.trait = saved.trait;
+        f.trait2 = validTrait(saved.trait2) && saved.trait2 !== saved.trait ? saved.trait2 : '';
+        f.traitAt = typeof saved.traitAt === 'number' && isFinite(saved.traitAt) && saved.traitAt >= 0 ? saved.traitAt : 0;
+      }
+      f.motherId = validFishId(saved.motherId) && saved.motherId !== f.id ? saved.motherId : null;
+      f.fatherId = validFishId(saved.fatherId) && saved.fatherId !== f.id ? saved.fatherId : null;
+      f.pregnantFather = f.pregnantAt ? cleanFamilyRecord(saved.pregnantFather) : null;
       f.pregnantAt = typeof saved.pregnantAt === 'number' && isFinite(saved.pregnantAt)
         && saved.pregnantAt > 0 && saved.pregnantAt <= Date.now() ? saved.pregnantAt : 0;
       f.pregnantBy = typeof saved.pregnantBy === 'number' && isFinite(saved.pregnantBy)
@@ -882,6 +1010,13 @@
     if (typeof data.savedAt === 'number' && isFinite(data.savedAt)) {
       lastStats = Math.min(data.savedAt, Date.now());
     }
+    familyArchive = unionFamily(data.family, []);
+    familyArchive.forEach(function (r) { nextFishId = Math.max(nextFishId, r.id + 1); });
+    fish.forEach(function (f) {
+      [f.motherId, f.fatherId, f.pregnantBy].forEach(function (id) {
+        if (validFishId(id)) nextFishId = Math.max(nextFishId, id + 1);
+      });
+    });
     allowBabies = data.allowBabies !== false;
     babyNoticeUntil = typeof data.babyNoticeUntil === 'number' && isFinite(data.babyNoticeUntil)
       ? data.babyNoticeUntil : 0;
@@ -977,6 +1112,7 @@
       water: water,
       allowBabies: allowBabies,
       babyNoticeUntil: babyNoticeUntil,
+      family: unionFamily(familyArchive, []),
       leftovers: foods.map(function (p) {
         return {
           x: p.needsPosition ? p.normalizedX : W ? p.x / W : 0,
@@ -988,7 +1124,9 @@
         return { id: f.id, name: f.name, color: f.color, full: f.full, happy: f.happy, eaten: f.eaten, birthAt: f.birthAt, growthDays: f.growthDays, sizeMm: f.sizeMm,
           meals: f.meals.slice(), lastFed: f.lastFed, activityDay: f.activityDay, activityGain: f.activityGain,
           sex: f.sex, pregnantAt: f.pregnantAt, pregnantBy: f.pregnantBy,
-          nextBreedAt: f.nextBreedAt, lastBirthAt: f.lastBirthAt };
+          nextBreedAt: f.nextBreedAt, lastBirthAt: f.lastBirthAt,
+          trait: f.trait, trait2: f.trait2, traitAt: f.traitAt,
+          motherId: f.motherId, fatherId: f.fatherId, pregnantFather: f.pregnantAt ? f.pregnantFather || null : null };
       })
     };
     if (syncActive() && shareMeta) {
@@ -1404,7 +1542,8 @@
     const stageSpeeds = [1.3, 1.2, 1.0, 0.85, 0.75];
     const mood = moodOf(f);
     const moodSpeed = mood === 'sad' ? 0.68 : mood === 'joyful' ? 1.16 : 1;
-    return (f.full < 25 ? 0.42 : 1) * stageSpeeds[stageIndex(f)] * moodSpeed;
+    const personality = 1 - 0.2 * traitStrength(f, 'lazy') + 0.08 * traitStrength(f, 'playful');
+    return (f.full < 25 ? 0.42 : 1) * stageSpeeds[stageIndex(f)] * moodSpeed * personality;
   }
 
   function target(f, x, y) {
@@ -1422,8 +1561,9 @@
   function wander(f, continueAway) {
     const stage = stageIndex(f);
     setState(f, 'wander', stage <= 1 ? rand(1.8, 3.5) : stage >= 3 ? rand(6, 9) : rand(4, 7));
-    // Fry and juveniles mostly dart between sheltered spots near the plants.
-    if (stage <= 1 && !continueAway && Math.random() < 0.85) {
+    // Fry, juveniles and shy fish mostly dart between sheltered spots near the plants.
+    const shy = traitStrength(f, 'shy');
+    if (!continueAway && Math.random() < Math.min(0.95, (stage <= 1 ? 0.85 : 0) + 0.7 * shy)) {
       const right = (fish.indexOf(f) % 2 === 1) !== (Math.random() < 0.12);
       const distance = S * rand(4.5, 8.5);
       target(f, right ? W - distance : distance,
@@ -1463,10 +1603,17 @@
 
   function startRest(f) {
     // Occasional daytime rest: hover gently in place for a few seconds.
-    setState(f, 'rest', rand(5, 20));
+    const lazy = traitStrength(f, 'lazy');
+    setState(f, 'rest', rand(5, 20) * (1 + 0.35 * lazy));
     f.tx = f.x;
     f.ty = f.y;
-    f.nextRest = elapsed + rand(90, 180);
+    if (traitStrength(f, 'shy') >= 0.8) {
+      const right = f.x > W / 2;
+      target(f, right ? W - S * rand(4.5, 7) : S * rand(4.5, 7),
+        Math.max(bounds.top, waterBottom() - S * rand(5.5, 8)));
+    }
+    const interval = Math.max(0.4, 1 - 0.55 * lazy + 0.25 * traitStrength(f, 'playful'));
+    f.nextRest = elapsed + rand(90, 180) * interval;
   }
 
   function activityBoost(f, amount) {
@@ -1515,16 +1662,34 @@
       return;
     }
     // Younger fish dart around plants more often; adults spend more time swimming together.
-    if (isYoung(f) && Math.random() < 0.75) {
+    const shy = traitStrength(f, 'shy');
+    const playful = traitStrength(f, 'playful');
+    const lazy = traitStrength(f, 'lazy');
+    const social = traitStrength(f, 'social');
+    if (shy > 0 && Math.random() < 0.06 * shy) {
+      setState(f, 'startled', 0.8 + 0.4 * shy);
+      target(f, f.x < W / 2 ? S * 5 : W - S * 5, Math.max(bounds.top, waterBottom() - S * 6));
+      return;
+    }
+    const youngWander = f.trait ? clamp(0.72 - 0.25 * lazy - 0.2 * playful - 0.18 * social + 0.1 * shy, 0.4, 0.82) : 0.75;
+    if (isYoung(f) && Math.random() < youngWander) {
       wander(f, false);
       return;
     }
     const r = Math.random();
-    const sleepChance = elapsed >= (f.nextRest || 0) ? 0.25 : 0;
+    const sleepChance = elapsed >= (f.nextRest || 0)
+      ? clamp(0.25 * (1 + 1.1 * lazy - 0.5 * playful), 0.08, 0.55) : 0;
+    const playChance = clamp(0.30 * (1 + 0.65 * playful - 0.75 * shy - 0.45 * lazy), 0.04, 0.55);
+    const socialChance = clamp(0.18 * (1 + 1.2 * social - 0.45 * shy), 0.06, 0.42);
+    const total = sleepChance + playChance + socialChance;
+    const scale = total > 0.92 ? 0.92 / total : 1;
+    const restEnd = sleepChance * scale;
+    const playEnd = restEnd + playChance * scale;
+    const socialEnd = playEnd + socialChance * scale;
 
-    if (r < sleepChance) {
+    if (r < restEnd) {
       startRest(f);
-    } else if (r < sleepChance + 0.30 && available(other) && other.state !== 'play'
+    } else if (r < playEnd && available(other) && other.state !== 'play'
                && f.full >= 25 && other.full >= 25 && f.state !== 'play') {
       // Start a game of chase together.
       setState(f, 'play', rand(5, 8));
@@ -1538,8 +1703,8 @@
       other.bubbleTimer = 1.2;
       target(f, rand(bounds.left, bounds.right), rand(bounds.top, Math.max(bounds.top, waterBottom() * 0.72)));
       f.dartTimer = 1.4;
-    } else if (r < sleepChance + 0.48 && other.state !== 'sleep' && other.state !== 'rest') {
-      setState(f, 'social', rand(4, 6));
+    } else if (r < socialEnd && other.state !== 'sleep' && other.state !== 'rest') {
+      setState(f, 'social', rand(4, 6) * (1 + 0.4 * social));
     } else {
       wander(f, false);
     }
@@ -1625,6 +1790,10 @@
       }
       if (f.state === 'seek' && f.food) {
         const p = f.food;
+        if (p.noticedBy !== f.id) {
+          p.noticedBy = f.id;
+          p.notice *= Math.max(0.25, 1 - 0.65 * traitStrength(f, 'greedy') + 1.5 * traitStrength(f, 'shy') + 0.5 * traitStrength(f, 'lazy'));
+        }
         if (p.notice > 0) {
           p.notice -= dt;
           move(f, f.x + f.vx * 0.1, f.y + f.vy * 0.1, base * 0.3, dt);
@@ -1637,7 +1806,8 @@
         // Aim the center at the pellet: the mouth reaches it first.
         // If directly above/below, keep the current facing direction.
         move(f, clamp(p.x, edgeMargin(f), W - edgeMargin(f)),
-          clamp(p.y, bounds.top, bounds.bottom), seekSpeed * energy(f), dt);
+          clamp(p.y, bounds.top, bounds.bottom),
+          seekSpeed * energy(f) * Math.max(0.6, 1 + 0.18 * traitStrength(f, 'greedy') - 0.2 * traitStrength(f, 'shy')), dt);
 
         const m = mouth(f);
         const dx = p.x - f.x;
@@ -1681,7 +1851,7 @@
       if (f.bubbleTimer <= 0) {
         const m = mouth(f);
         addBubble(m.x, m.y - fishSize * 0.25);
-        f.bubbleTimer = rand(0.5, 1.3);
+        f.bubbleTimer = rand(0.5, 1.3) / (1 + 0.5 * traitStrength(f, 'playful'));
       }
       if (f.leader) {
         f.dartTimer -= dt;
@@ -1706,7 +1876,7 @@
       const nearby = fish.some(function (o) {
         return o !== f && dist(f.x, f.y, o.x, o.y) <= Math.max(fishW * 1.8, S * 4);
       });
-      if (nearby) activityBoost(f, 0.05 * dt);
+      if (nearby) activityBoost(f, 0.05 * dt * (1 + traitStrength(f, 'social')));
     } else if (f.state === 'wander' || f.state === 'back') {
       if (dist(f.x, f.y, f.tx, f.ty) < S * 0.8) {
         // Slow down briefly, then pick another destination.
@@ -1830,8 +2000,13 @@
     }
 
     // The closest fish wins. Only a completely full fish declines more food.
+    function foodScore(f) {
+      const factor = (1 - 0.35 * Math.min(1, traitStrength(f, 'greedy'))) *
+        (1 + 0.25 * traitStrength(f, 'shy')) * (1 + 0.12 * traitStrength(f, 'lazy'));
+      return dist(f.x, f.y, p.x, p.y) * Math.max(0.5, factor);
+    }
     const order = fish.slice().sort(function (a, b) {
-      return dist(a.x, a.y, p.x, p.y) - dist(b.x, b.y, p.x, p.y);
+      return foodScore(a) - foodScore(b);
     });
     let winner = order[0];
     for (let i = 0; i < order.length; i++) {
@@ -1842,7 +2017,7 @@
     soundFood(p.x);
     changedSinceStart = true;
     save();
-    if (isFull(winner) || queued(winner).length >= 2) {
+    if (isFull(winner) || queued(winner).length >= (traitStrength(winner, 'greedy') >= 0.8 ? 3 : 2)) {
       p.ignored = true;
       return;
     }
@@ -1941,7 +2116,7 @@
     const wasVeryHungry = f.full < 25;
     recordMeal(f, Date.now(), wasVeryHungry, overfed);
     f.full = clamp(f.full + CONFIG.foodFullness, 0, 100);
-    f.happy = clamp(f.happy + (overfed ? -CONFIG.overfeedHappiness : CONFIG.foodHappiness), 0, 100);
+    f.happy = clamp(f.happy + (overfed ? -(CONFIG.overfeedHappiness + traitStrength(f, 'greedy')) : CONFIG.foodHappiness), 0, 100);
     f.eaten += 1;
     noteShareEvent('feed', f.id, isNight());
     f.chew = 0.35;
@@ -1994,7 +2169,7 @@
     fish.forEach(function (f, i) {
       f.food = null;
       f.leader = false;
-      setState(f, 'startled', 1.2);
+      setState(f, 'startled', 1.2 + 0.8 * traitStrength(f, 'shy') - 0.2 * traitStrength(f, 'lazy'));
       if (isNight()) f.nightAwake = 4.2;
       // Dart away from the center of the tank, then settle down.
       const awayRight = Math.abs(f.x - W / 2) < S ? i % 2 === 1 : f.x > W / 2;
@@ -2481,6 +2656,10 @@
     return Array.prototype.slice.call(fishList.querySelectorAll('input'));
   }
 
+  function settingsDraft(f) {
+    return { fish: f, name: f.name, color: f.color, sex: f.sex, trait: f.trait, trait2: f.trait2 || '' };
+  }
+
   function renderManager() {
     fishList.textContent = '';
     drafts.forEach(function (draft, index) {
@@ -2580,6 +2759,64 @@
         sexes.appendChild(marker);
       }
       row.appendChild(sexes);
+
+      const personality = document.createElement('div');
+      personality.className = 'personality-editor';
+      const summary = document.createElement('div');
+      summary.className = 'personality-summary';
+      const controls = document.createElement('div');
+      controls.className = 'personality-controls';
+
+      function traitSelect(label, secondary) {
+        const wrap = document.createElement('label');
+        wrap.appendChild(document.createTextNode(label));
+        const select = document.createElement('select');
+        select.className = secondary ? 'trait-secondary' : 'trait-primary';
+        select.setAttribute('aria-label', (secondary ? 'Secondary' : 'Primary') + ' personality for fish ' + (index + 1));
+        if (secondary) {
+          const none = document.createElement('option');
+          none.value = '';
+          none.textContent = 'none';
+          select.appendChild(none);
+        }
+        TRAITS.forEach(function (t) {
+          const option = document.createElement('option');
+          option.value = t;
+          option.textContent = t;
+          select.appendChild(option);
+        });
+        select.value = secondary ? (draft.trait2 || '') : (draft.trait || '');
+        wrap.appendChild(select);
+        controls.appendChild(wrap);
+        return select;
+      }
+      const primary = traitSelect('personality', false);
+      const secondary = traitSelect('a little', true);
+      function refreshPersonality() {
+        summary.textContent = (draft.name || defaultName(index)) + ' · ' + draft.sex + ' · ' +
+          (draft.trait ? traitLabel(draft) : 'chosen when added');
+      }
+      primary.addEventListener('change', function () {
+        draft.trait = primary.value;
+        if (draft.trait2 === draft.trait) {
+          draft.trait2 = '';
+          secondary.value = '';
+        }
+        refreshPersonality();
+      });
+      secondary.addEventListener('change', function () {
+        if (secondary.value && secondary.value === draft.trait) secondary.value = draft.trait2 || '';
+        draft.trait2 = secondary.value;
+        refreshPersonality();
+      });
+      input.addEventListener('input', refreshPersonality);
+      Array.prototype.forEach.call(sexes.querySelectorAll('button'), function (button) {
+        button.addEventListener('click', refreshPersonality);
+      });
+      refreshPersonality();
+      personality.appendChild(summary);
+      personality.appendChild(controls);
+      row.appendChild(personality);
       fishList.appendChild(row);
     });
     document.getElementById('add-fish').disabled = drafts.length >= MAX_FISH;
@@ -2588,9 +2825,7 @@
 
   function openRename(index) {
     previousFocus = document.activeElement;
-    drafts = fish.map(function (f) {
-      return { fish: f, name: f.name, color: f.color, sex: f.sex };
-    });
+    drafts = fish.map(settingsDraft);
     babiesDraft = allowBabies;
     updateBabiesToggle();
     renderManager();
@@ -2705,7 +2940,11 @@
     if (!name) name = 'Fish' + (drafts.length + 1);
     const color = CONFIG.colors.fish.filter(function (c) { return usedColors.indexOf(c) === -1; })[0]
       || defaultColor(drafts.length);
-    drafts.push({ fish: null, name: name, color: color, sex: drafts.length % 2 ? 'female' : 'male' });
+    let predictedId = nextFishId;
+    drafts.forEach(function (d) { if (!d.fish && typeof d.predictedId === 'number') predictedId = Math.max(predictedId, d.predictedId + 1); });
+    const initialTraits = defaultTraits(predictedId);
+    drafts.push({ fish: null, name: name, color: color, sex: drafts.length % 2 ? 'female' : 'male',
+      trait: initialTraits.trait, trait2: initialTraits.trait2, predictedId: predictedId });
     renderManager();
     const panel = document.getElementById('form');
     const last = fishList.lastElementChild;
@@ -2728,7 +2967,8 @@
     // Clean immediately, then close settings so the water change is visible.
     // Apply any pending fish edits rather than losing them.
     const changed = drafts.length !== fish.length || drafts.some(function (d, i) {
-      return d.fish !== fish[i] || d.name !== fish[i].name || d.color !== fish[i].color;
+      return d.fish !== fish[i] || d.name !== fish[i].name || d.color !== fish[i].color
+        || d.sex !== fish[i].sex || d.trait !== fish[i].trait || (d.trait2 || '') !== (fish[i].trait2 || '');
     });
     if (changed) {
       const form = document.getElementById('form');
@@ -2776,13 +3016,20 @@
       removed.forEach(function (f) { shareMeta.tombs[f.id] = editAt; });
       drafts.forEach(function (d, i) {
         if (d.fish && (d.fish.name !== cleanName(d.name, i) || d.fish.color !== validColor(d.color, i)
-            || d.fish.sex !== (d.sex === 'female' ? 'female' : 'male'))) {
+            || d.fish.sex !== (d.sex === 'female' ? 'female' : 'male')
+            || d.fish.trait !== d.trait || (d.fish.trait2 || '') !== (d.trait2 || ''))) {
           shareMeta.fishAt[d.fish.id] = editAt;
         }
       });
     }
 
     // Remove deleted fish first so their food and play partners can be released.
+    removed.forEach(function (f) {
+      archiveFish(f, editAt);
+      fish.forEach(function (other) {
+        if (other.pregnantAt && other.pregnantBy === f.id) other.pregnantFather = familyRecord(f, editAt);
+      });
+    });
     fish.splice.apply(fish, [0, fish.length].concat(kept));
     removed.forEach(function (f) {
       fish.forEach(function (other) {
@@ -2810,6 +3057,16 @@
       f.name = cleanName(d.name, i);
       f.color = validColor(d.color, i);
       f.sex = d.sex === 'female' ? 'female' : 'male';
+      if (validTrait(d.trait)) {
+        const secondary = validTrait(d.trait2) && d.trait2 !== d.trait ? d.trait2 : '';
+        if (!d.fish || f.trait !== d.trait || (f.trait2 || '') !== secondary) {
+          if (f.trait !== d.trait || (f.trait2 || '') !== secondary) {
+            f.trait = d.trait;
+            f.trait2 = secondary;
+            f.traitAt = Math.max(editAt, (f.traitAt || 0) + 1);
+          }
+        }
+      }
       if (f.sex !== 'female') { f.pregnantAt = 0; f.pregnantBy = -1; }
     });
     allowBabies = babiesDraft;
@@ -2835,7 +3092,7 @@
     if (e.key === 'Escape' || e.key === 'Esc') closeRename();
     if (e.key === 'Tab') {
       const focusable = Array.prototype.filter.call(
-        document.getElementById('form').querySelectorAll('input, button'),
+        document.getElementById('form').querySelectorAll('input, button, select, summary'),
         function (el) { return !el.disabled; }
       );
       const i = focusable.indexOf(document.activeElement);
@@ -3212,6 +3469,13 @@
         if (typeof f.pregnantBy === 'number') f.pregnantBy = remapId(f.pregnantBy);
       });
       (R.leftovers || []).forEach(function (p) { if (p && typeof p.owner === 'number') p.owner = remapId(p.owner); });
+      R.fish.forEach(function (f) {
+        if (validFishId(f.motherId)) f.motherId = remapId(f.motherId);
+        if (validFishId(f.fatherId)) f.fatherId = remapId(f.fatherId);
+        if (f.pregnantFather && validFishId(f.pregnantFather.id)) {
+          f.pregnantFather.id = remapId(f.pregnantFather.id);
+        }
+      });
       rm.events.forEach(function (e) { if (e.f >= 0) e.f = remapId(e.f); });
       ['tombs', 'fishAt', 'born'].forEach(function (key) {
         Object.keys(remap).forEach(function (old) {
@@ -3271,6 +3535,7 @@
         if (typeof pick.color === 'string') out.color = pick.color;
         if (pick.sex === 'male' || pick.sex === 'female') out.sex = pick.sex;
       }
+      mergeFishPersonality(out, lf, rf, newer === R ? rf : lf);
       if (out.sex !== 'female') { out.pregnantAt = 0; out.pregnantBy = -1; }
       meta.fishAt[id] = Math.max(lt, rt);
       byId[id] = true;
@@ -3299,8 +3564,52 @@
     replay.forEach(function (e) { replayShareEvent(merged, e); });
 
     pruneShareMeta(meta, now);
+    merged.family = unionFamily(L.family, R.family);
+    // Preserve family members removed on either phone, including older clients' deletions.
+    const surviving = snapshotFishIds(merged);
+    L.fish.concat(R.fish).forEach(function (f) {
+      if (!surviving[f.id] && meta.tombs[f.id]) {
+        const traits = validTrait(f.trait) ? { trait: f.trait, trait2: f.trait2 || '' } : defaultTraits(f.id);
+        const record = cleanFamilyRecord(Object.assign({}, f, traits, { removedAt: meta.tombs[f.id] }));
+        if (record) merged.family = unionFamily(merged.family, [record]);
+      }
+    });
     merged.share = meta;
     return merged;
+  }
+
+  function mergeFishPersonality(out, lf, rf, newer) {
+    const candidates = [lf, rf].filter(function (f) { return f && validTrait(f.trait); });
+    if (candidates.length) {
+      let chosen = candidates[0];
+      if (candidates.length === 2) {
+        const a = candidates[0], b = candidates[1];
+        const at = a.traitAt || 0, bt = b.traitAt || 0;
+        if (bt > at) chosen = b;
+        else if (bt === at && (a.trait !== b.trait || (a.trait2 || '') !== (b.trait2 || ''))) {
+          const ak = a.trait + ':' + (a.trait2 || ''), bk = b.trait + ':' + (b.trait2 || '');
+          chosen = ak < bk ? a : b;
+        }
+      }
+      out.trait = chosen.trait;
+      out.trait2 = validTrait(chosen.trait2) && chosen.trait2 !== chosen.trait ? chosen.trait2 : '';
+      out.traitAt = chosen.traitAt || 0;
+    } else {
+      const traits = defaultTraits(out.id);
+      out.trait = traits.trait;
+      out.trait2 = traits.trait2;
+      out.traitAt = 0;
+    }
+    ['motherId', 'fatherId'].forEach(function (key) {
+      const source = [newer, lf, rf].filter(function (f) { return f && validFishId(f[key]); })[0];
+      out[key] = source ? source[key] : null;
+    });
+    if (out.pregnantAt && !out.pregnantFather) {
+      const source = [lf, rf].filter(function (f) {
+        return f && f.pregnantFather && f.pregnantAt === out.pregnantAt;
+      })[0];
+      if (source) out.pregnantFather = source.pregnantFather;
+    }
   }
 
   function snapshotHour(t) { return new Date(t).getHours(); }
@@ -3403,7 +3712,7 @@
     }
     f.lastFed = Math.max(lastFed, at);
     f.full = clamp(f.full + CONFIG.foodFullness, 0, 100);
-    f.happy = clamp(f.happy + (overfed ? -CONFIG.overfeedHappiness : CONFIG.foodHappiness), 0, 100);
+    f.happy = clamp(f.happy + (overfed ? -(CONFIG.overfeedHappiness + traitStrength(f, 'greedy')) : CONFIG.foodHappiness), 0, 100);
     f.eaten = (typeof f.eaten === 'number' ? f.eaten : 0) + 1;
     if (e.a === 1) f.happy = clamp(f.happy - 2, 0, 100); // woken at night
     decaySnapshotFish(snap, f, at, savedAt);
@@ -3670,7 +3979,7 @@
 
   function refreshSettingsFish() {
     if (!modal.classList.contains('open')) return;
-    drafts = fish.map(function (f) { return { fish: f, name: f.name, color: f.color, sex: f.sex }; });
+    drafts = fish.map(settingsDraft);
     babiesDraft = allowBabies;
     updateBabiesToggle();
     renderManager();
