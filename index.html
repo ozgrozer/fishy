@@ -56,6 +56,39 @@
       pointer-events: none;
       text-shadow: 0 0 3px #000, 0 0 2px #000, 0 0 1px #000;
     }
+    /* No browser focus rings; keep the aquarium's own borders. */
+    *, *::before, *::after { -webkit-tap-highlight-color: transparent; }
+    button:focus,
+    a:focus,
+    input:focus,
+    select:focus,
+    canvas:focus,
+    [tabindex]:focus,
+    button *:focus,
+    button:active,
+    a:active,
+    input:active,
+    select:active,
+    canvas:active,
+    [tabindex]:active,
+    button *:active {
+      outline: none; box-shadow: none;
+    }
+    /* Separate rule: older Safari drops an entire selector list if it doesn't know :focus-visible. */
+    button:focus-visible,
+    a:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    canvas:focus-visible,
+    [tabindex]:focus-visible,
+    button *:focus-visible {
+      outline: none; box-shadow: none;
+    }
+    button::-moz-focus-inner, input::-moz-focus-inner {
+      border: 0; outline: none;
+    }
+    input:focus { border-color: #55d6e8; }
+
     button, input { font-family: inherit; }
     button {
       background: transparent; border: 0; margin: 0; padding: 0;
