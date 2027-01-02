@@ -6464,9 +6464,6 @@
   let audioStopTimer = null;
   let audioMaster = null;
   let audioEffects = null;
-  let audioPumpFilter = null;
-  let audioWaterFilter = null;
-  let audioWaterGain = null;
   let audioBubbleGain = null;
   let audioNoise = null;
   let audioVoices = [];
@@ -6527,71 +6524,101 @@
     ambience.gain.setValueAtTime(0.5, ctx.currentTime);
     ambience.connect(audioMaster);
 
-    // Soft filter trickle: bright, steady water, not a sweeping low wind.
-    const trickleLen = Math.floor(ctx.sampleRate * 2);
-    const trickleBuf = ctx.createBuffer(1, trickleLen, ctx.sampleRate);
-    const trickleData = trickleBuf.getChannelData(0);
-    for (let i = 0; i < trickleLen; i++) trickleData[i] = Math.random() * 2 - 1;
-    const trickle = ctx.createBufferSource();
-    trickle.buffer = trickleBuf;
-    trickle.loop = true;
-    const trickleHigh = ctx.createBiquadFilter();
-    trickleHigh.type = 'highpass';
-    trickleHigh.frequency.value = 1400;
-    trickleHigh.Q.value = 0.7;
-    audioWaterFilter = ctx.createBiquadFilter();
-    audioWaterFilter.type = 'bandpass';
-    audioWaterFilter.frequency.value = 2800;
-    audioWaterFilter.Q.value = 0.8;
-    audioWaterGain = ctx.createGain();
-    audioWaterGain.gain.value = 0.08;
-    trickle.connect(trickleHigh);
-    trickleHigh.connect(audioWaterFilter);
-    audioWaterFilter.connect(audioWaterGain);
-    audioWaterGain.connect(ambience);
-    trickle.start(0);
+    // One 16 s stereo loop of soft underwater bloops. No broadband noise bed.
+    // A lower sample rate saves memory and startup time; everything here is low.
+    const bubbleSeconds = 16;
+    const bubbleRate = Math.min(ctx.sampleRate, 22050);
+    const bubbleLength = Math.floor(bubbleRate * bubbleSeconds);
+    const bubbleBuf = ctx.createBuffer(2, bubbleLength, bubbleRate);
+    const left = bubbleBuf.getChannelData(0);
+    const right = bubbleBuf.getChannelData(1);
 
-    // Gentle airstone: a looping buffer of small randomized bubble pops.
-    const bubbleSeconds = 7;
-    const bubbleBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * bubbleSeconds), ctx.sampleRate);
-    const bubbleData = bubbleBuf.getChannelData(0);
-    let bubbleAt = 0.04;
-    while (bubbleAt < bubbleSeconds - 0.15) {
-      const freq = 650 + Math.random() * 1500;
-      const dur = 0.028 + Math.random() * 0.045;
-      const amp = 0.16 + Math.random() * 0.2;
-      const startAt = Math.floor(bubbleAt * ctx.sampleRate);
-      const count = Math.floor(dur * ctx.sampleRate);
-      for (let i = 0; i < count && startAt + i < bubbleData.length; i++) {
-        const x = i / ctx.sampleRate;
-        const env = Math.exp(-x * 70) * Math.min(1, i / (ctx.sampleRate * 0.0015));
-        const f = freq * (1 + x * 6);
-        bubbleData[startAt + i] += Math.sin(Math.PI * 2 * f * x) * env * amp;
+    function addBloop(at, startFreq, endFreq, glide, amp) {
+      const attack = 0.006 + Math.random() * 0.004;
+      const decay = 0.025 + Math.random() * 0.02;
+      const count = Math.floor((attack + decay * 7) * bubbleRate);
+      const first = Math.floor(at * bubbleRate);
+      const pan = (Math.random() * 2 - 1) * 0.35;
+      const gainL = Math.cos((pan + 1) * Math.PI / 4);
+      const gainR = Math.sin((pan + 1) * Math.PI / 4);
+      let phase = 0;
+      for (let i = 0; i < count; i++) {
+        const x = i / bubbleRate;
+        const g = Math.min(1, x / glide);
+        const eased = 1 - (1 - g) * (1 - g);
+        const freq = startFreq * Math.pow(endFreq / startFreq, eased);
+        phase += Math.PI * 2 * freq / bubbleRate;
+        let env;
+        if (x < attack) {
+          env = 0.5 - 0.5 * Math.cos(Math.PI * x / attack);
+        } else {
+          env = Math.exp(-(x - attack) / decay);
+        }
+        const remaining = count - 1 - i;
+        if (remaining < bubbleRate * 0.01) env *= remaining / (bubbleRate * 0.01);
+        const sample = Math.sin(phase) * env * amp;
+        const index = (first + i) % bubbleLength;
+        left[index] += sample * gainL;
+        right[index] += sample * gainR;
       }
-      bubbleAt += 0.07 + Math.random() * 0.2;
     }
+
+    // Clusters of 1-4 bubbles, separated by irregular quiet gaps of 0.5-2.5 s.
+    let clusterAt = 0.3;
+    let lastBubble = 0;
+    while (clusterAt < bubbleSeconds - 1) {
+      const cluster = 1 + Math.floor(Math.random() * 4);
+      const base = 300 + Math.random() * 110;
+      let at = clusterAt;
+      for (let n = 0; n < cluster; n++) {
+        const from = clamp(base + (Math.random() - 0.5) * 80, 300, 450);
+        const to = 620 + Math.random() * 280;
+        const glide = 0.03 + Math.random() * 0.05;
+        addBloop(at, from, to, glide, n === 0 ? 0.5 + Math.random() * 0.15 : 0.32 + Math.random() * 0.18);
+        lastBubble = at;
+        at += 0.09 + Math.random() * 0.13;
+      }
+      clusterAt = lastBubble + 0.5 + Math.random() * 2;
+    }
+    // Two one-pole low-pass passes around 2 kHz, warming the filter over the loop
+    // so the join between the end and the beginning stays continuous.
+    function softenLoop(channel) {
+      const alpha = 1 - Math.exp(-Math.PI * 2 * 2000 / bubbleRate);
+      let y1 = channel[bubbleLength - 1];
+      let y2 = y1;
+      for (let i = Math.max(0, bubbleLength - 200); i < bubbleLength; i++) {
+        y1 += alpha * (channel[i] - y1);
+        y2 += alpha * (y1 - y2);
+      }
+      for (let i = 0; i < bubbleLength; i++) {
+        y1 += alpha * (channel[i] - y1);
+        y2 += alpha * (y1 - y2);
+        channel[i] = y2;
+      }
+    }
+    softenLoop(left);
+    softenLoop(right);
+
+    // Very faint warm hum, baked into the same loop. Whole cycles avoid a seam.
+    const loopSeconds = bubbleLength / bubbleRate;
+    const humFreq = Math.round(55 * loopSeconds) / loopSeconds;
+    const humCycles = 2;
+    for (let i = 0; i < bubbleLength; i++) {
+      const t = i / bubbleRate;
+      const tremolo = 0.8 + 0.2 * Math.sin(Math.PI * 2 * humCycles * t / loopSeconds);
+      const hum = Math.sin(Math.PI * 2 * humFreq * t) * 0.035 * tremolo;
+      left[i] += hum;
+      right[i] += hum;
+    }
+
     const bubbler = ctx.createBufferSource();
     bubbler.buffer = bubbleBuf;
     bubbler.loop = true;
     audioBubbleGain = ctx.createGain();
-    audioBubbleGain.gain.value = 0.22;
+    audioBubbleGain.gain.value = 0.5;
     bubbler.connect(audioBubbleGain);
     audioBubbleGain.connect(ambience);
     bubbler.start(0);
-
-    // Very faint steady pump hum.
-    const pump = ctx.createOscillator();
-    pump.type = 'sine';
-    pump.frequency.value = 52;
-    audioPumpFilter = ctx.createBiquadFilter();
-    audioPumpFilter.type = 'lowpass';
-    audioPumpFilter.frequency.value = 140;
-    const pumpGain = ctx.createGain();
-    pumpGain.gain.value = 0.028;
-    pump.connect(audioPumpFilter);
-    audioPumpFilter.connect(pumpGain);
-    pumpGain.connect(ambience);
-    pump.start(0);
     audioEffects.gain.setValueAtTime(1, ctx.currentTime);
   }
 
@@ -6710,11 +6737,8 @@
     if (audioMixClock < 1) return;
     audioMixClock = 0;
     const light = lightLevel();
-    const murk = clamp((100 - water) / 100, 0, 1);
     const now = audio.currentTime;
-    audioMixParam(audioWaterGain.gain, 0.06 + 0.03 * light, now);
-    if (audioBubbleGain) audioMixParam(audioBubbleGain.gain, 0.16 + 0.08 * light, now);
-    audioMixParam(audioPumpFilter.frequency, 140, now);
+    if (audioBubbleGain) audioMixParam(audioBubbleGain.gain, 0.38 + 0.12 * light, now);
     audioMixParam(audioEffects.gain, 0.65 + 0.35 * light, now);
     if (now >= audioFadeUntil) audioMixParam(audioMaster.gain, 0.16 + 0.14 * light, now);
   }
