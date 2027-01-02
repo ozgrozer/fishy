@@ -3921,6 +3921,7 @@
   let audioLast = {};
   let audioCleanBursts = 0;
   let audioCleanClock = 0;
+  let audioResumePending = false;
   const AUDIO_MAX_VOICES = 6;
 
   function renderSoundButton() {
@@ -4033,7 +4034,14 @@
     try {
       if (audio.state !== 'running') {
         const result = audio.resume();
-        if (result && typeof result.catch === 'function') result.catch(function () {});
+        if (result && typeof result.then === 'function') {
+          audioResumePending = true;
+          result.then(function () {
+            audioResumePending = false;
+          }, function () {
+            audioResumePending = false;
+          });
+        }
       }
       audioMixClock = 1;
       fadeAudio(0.16 + 0.14 * lightLevel(), 0.8);
@@ -4089,6 +4097,7 @@
         try { voice.source.stop(); } catch (e) {}
         releaseAudioVoice(voice);
       });
+      audioResumePending = false;
       try {
         const result = audio.suspend();
         if (result && typeof result.catch === 'function') result.catch(function () {});
@@ -4105,7 +4114,15 @@
   }
 
   function audioReady() {
-    return !!audio && soundEnabled && !document.hidden && audio.state === 'running';
+    return !!audio && soundEnabled && !document.hidden &&
+      (audio.state === 'running' || (audioResumePending && audio.state !== 'closed'));
+  }
+
+  function audioMixParam(param, value, now) {
+    const current = param.value;
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(current, now);
+    param.setTargetAtTime(value, now, 0.8);
   }
 
   function updateAudioMix(dt) {
@@ -4116,17 +4133,63 @@
     const light = lightLevel();
     const murk = clamp((100 - water) / 100, 0, 1);
     const now = audio.currentTime;
-    audioWaterFilter.frequency.setTargetAtTime((320 + 550 * light) * (1 - 0.5 * murk), now, 0.8);
-    audioPumpFilter.frequency.setTargetAtTime(300 - 170 * murk - 30 * (1 - light), now, 0.8);
-    audioWaterGain.gain.setTargetAtTime(0.12 + 0.10 * light, now, 0.8);
-    audioEffects.gain.setTargetAtTime(0.65 + 0.35 * light, now, 0.8);
-    if (now >= audioFadeUntil) audioMaster.gain.setTargetAtTime(0.16 + 0.14 * light, now, 0.8);
+    audioMixParam(audioWaterFilter.frequency, (320 + 550 * light) * (1 - 0.5 * murk), now);
+    audioMixParam(audioPumpFilter.frequency, 300 - 30 * (1 - light) - 170 * murk, now);
+    audioMixParam(audioWaterGain.gain, 0.12 + 0.10 * light, now);
+    audioMixParam(audioEffects.gain, 0.65 + 0.35 * light, now);
+    if (now >= audioFadeUntil) audioMixParam(audioMaster.gain, 0.16 + 0.14 * light, now);
+  }
+
+  function cleanFinishedAudioVoices() {
+    if (!audio) return;
+    const now = audio.currentTime;
+    for (let i = audioVoices.length - 1; i >= 0; i--) {
+      const voice = audioVoices[i];
+      if (voice.end !== undefined && now > voice.end + 0.25) releaseAudioVoice(voice);
+    }
+  }
+
+  function connectAudioPan(x, nodes, gain) {
+    const position = audioPan(x);
+    if (typeof audio.createStereoPanner === 'function') {
+      const pan = audio.createStereoPanner();
+      pan.pan.setValueAtTime(position, audio.currentTime);
+      gain.connect(pan);
+      nodes.push(pan);
+      return pan;
+    }
+    if (typeof audio.createPanner === 'function') {
+      const pan = audio.createPanner();
+      pan.panningModel = 'equalpower';
+      pan.rolloffFactor = 0;
+      if (typeof pan.setPosition === 'function') pan.setPosition(position * 0.8, 0, -1);
+      else if (pan.positionX && pan.positionZ) {
+        pan.positionX.setValueAtTime(position * 0.8, audio.currentTime);
+        pan.positionZ.setValueAtTime(-1, audio.currentTime);
+      }
+      gain.connect(pan);
+      nodes.push(pan);
+      return pan;
+    }
+    return gain;
   }
 
   function audioVoice(kind, x, startFreq, endFreq, duration, volume, options) {
-    if (!audioReady() || audioVoices.length >= AUDIO_MAX_VOICES) return false;
+    if (!audioReady()) return false;
+    cleanFinishedAudioVoices();
     options = options || {};
-    const now = audio.currentTime + (options.delay || 0);
+    if (audioVoices.length >= AUDIO_MAX_VOICES) {
+      if (!options.important) return false;
+      let victim = null;
+      for (let i = 0; i < audioVoices.length; i++) {
+        if (!audioVoices[i].important) { victim = audioVoices[i]; break; }
+      }
+      if (!victim) return false;
+      try { victim.source.stop(); } catch (e) {}
+      releaseAudioVoice(victim);
+    }
+    // Give older iOS audio rendering a little time before starting the voice.
+    const now = audio.currentTime + 0.02 + (options.delay || 0);
     let source = null;
     const nodes = [];
     try {
@@ -4136,6 +4199,8 @@
       } else {
         source = audio.createOscillator();
         source.type = kind;
+        source.frequency.value = startFreq;
+        source.frequency.setValueAtTime(startFreq, audio.currentTime);
         source.frequency.setValueAtTime(startFreq, now);
         source.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
       }
@@ -4143,8 +4208,10 @@
       let last = source;
       if (kind === 'noise') {
         const filter = audio.createBiquadFilter();
-        filter.type = 'bandpass';
+        filter.type = options.filter || 'bandpass';
         filter.Q.value = options.q || 0.8;
+        filter.frequency.value = startFreq;
+        filter.frequency.setValueAtTime(startFreq, audio.currentTime);
         filter.frequency.setValueAtTime(startFreq, now);
         filter.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
         last.connect(filter);
@@ -4152,21 +4219,34 @@
         nodes.push(filter);
       }
       const gain = audio.createGain();
+      gain.gain.value = 0.0001;
+      gain.gain.setValueAtTime(0.0001, audio.currentTime);
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(volume, now + Math.min(duration * 0.3, options.attack || 0.012));
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      if (options.gurgle) {
+        const steps = 3;
+        const step = duration / steps;
+        for (let i = 0; i < steps; i++) {
+          const t = now + i * step;
+          const f = startFreq * [1, 1.22, 0.88][i];
+          source.frequency.cancelScheduledValues(t);
+          source.frequency.setValueAtTime(f, t);
+          source.frequency.exponentialRampToValueAtTime(f * 1.5, t + step * 0.9);
+          gain.gain.setValueAtTime(0.0001, t);
+          gain.gain.linearRampToValueAtTime(volume * [1, 0.85, 0.75][i], t + 0.018);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t + step);
+        }
+      } else {
+        const attack = Math.min(duration * 0.3, options.attack || 0.012);
+        gain.gain.linearRampToValueAtTime(volume, now + attack);
+        if (options.smooth) gain.gain.linearRampToValueAtTime(0.0001, now + duration);
+        else gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      }
       last.connect(gain);
       last = gain;
       nodes.push(gain);
-      if (typeof audio.createStereoPanner === 'function') {
-        const pan = audio.createStereoPanner();
-        pan.pan.value = audioPan(x);
-        last.connect(pan);
-        last = pan;
-        nodes.push(pan);
-      }
+      last = connectAudioPan(x, nodes, gain);
       last.connect(audioEffects);
-      const voice = { source: source, nodes: nodes };
+      const voice = { source: source, nodes: nodes, end: now + duration + 0.03, important: !!options.important, type: options.type || '' };
       audioVoices.push(voice);
       source.onended = function () { releaseAudioVoice(voice); };
       if (kind === 'noise') source.start(now, Math.random() * 0.8);
