@@ -167,13 +167,40 @@
     }
     #modal.open { display: flex; }
     form {
-      width: 100%; max-width: 440px; max-height: 100%; min-height: 0;
-      display: block;
+      width: 100%; max-width: 440px; height: 620px; max-height: 100%; min-height: 0;
+      display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column;
       background: #000; border: 1px dashed #55d6e8; padding: 12px 14px;
-      outline: none; overflow-x: hidden; overflow-y: auto;
+      outline: none; overflow: hidden;
+      touch-action: pan-y;
+    }
+    #modal-title, .settings-tabs, .actions { flex: none; }
+    .settings-tabs {
+      display: flex; justify-content: space-between; align-items: stretch; gap: 2px;
+      padding-bottom: 8px; margin-bottom: 10px; border-bottom: 1px dashed #234b50;
+      font-size: 13px; overflow-x: auto; overflow-y: hidden;
+      -webkit-overflow-scrolling: touch; touch-action: pan-x;
+    }
+    form > .settings-tabs { touch-action: pan-x; }
+    .settings-tabs button {
+      position: relative; flex: 1 0 auto; min-height: 36px; padding: 4px 1px;
+      color: #8faeae; white-space: nowrap; text-align: center; line-height: 1.2;
+    }
+    .settings-tabs button[aria-selected="true"] { background: #55d6e8; color: #000; font-weight: bold; }
+    .settings-tabs button.keyboard-focus { text-decoration: underline; text-underline-offset: 3px; }
+    .journal-tab-dot {
+      position: absolute; top: 1px; right: 1px; width: 6px; height: 6px;
+      border-radius: 50%; background: #ffe66d; pointer-events: none;
+    }
+    .journal-tab-dot[hidden] { display: none; }
+    #settings-content {
+      flex: 1 1 auto; min-height: 0; min-width: 0;
+      overflow-x: hidden; overflow-y: auto;
       -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
       touch-action: pan-y;
     }
+    #settings-content, #settings-content * { touch-action: pan-y; }
+    .settings-panel { min-width: 0; }
+    .settings-panel[hidden] { display: none; }
     form > *, .fields { touch-action: pan-y; }
     h2 { font-size: 16px; font-weight: normal; margin: 0 0 10px; }
     /* The whole settings panel scrolls together, including sharing at the bottom. */
@@ -224,7 +251,7 @@
     .personality-controls select { min-width: 0; max-width: 100%; min-height: 32px; background: #000; color: #55d6e8; border: 1px solid #397d86; border-radius: 0; padding: 3px 5px; font-size: 16px; }
     .pregnancy-marker { color: #ffb6d5; font-size: 11px; margin-left: 5px; }
     .help { color: #8faeae; font-size: 12px; line-height: 1.4; margin: 10px 0; }
-    .actions { display: flex; justify-content: flex-end; gap: 10px; }
+    .actions { display: flex; justify-content: flex-end; gap: 10px; padding-top: 8px; margin-top: 8px; border-top: 1px dashed #234b50; }
     .actions button { border: 1px dashed #55d6e8; padding: 7px 14px; min-height: 38px; }
     #save { color: #7ee787; border-color: #7ee787; }
     .share-section { border-top: 1px dashed #234b50; margin-top: 12px; padding-top: 8px; font-size: 12px; }
@@ -254,9 +281,9 @@
     }
     #tank-notice[hidden] { display: none; }
 
-    .history-section { border-top: 1px dashed #234b50; margin-top: 12px; padding-top: 8px; font-size: 12px; line-height: 1.45; min-width: 0; }
+    .history-section { font-size: 12px; line-height: 1.45; min-width: 0; }
     .history-section summary { color: #55d6e8; cursor: pointer; padding: 6px 0; min-height: 30px; box-sizing: border-box; }
-    .history-scroll { max-height: 280px; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding: 4px 2px; box-sizing: border-box; width: 100%; }
+    .history-scroll { padding: 4px 2px; box-sizing: border-box; width: 100%; }
     .family-line { padding: 2px 0; overflow-wrap: anywhere; word-wrap: break-word; color: #a9bdbd; }
     .family-removed { color: #8faeae; }
     .history-empty { color: #8faeae; margin: 4px 0; }
@@ -280,8 +307,23 @@
       .help { margin: 6px 0; }
       h2 { margin-bottom: 6px; }
     }
+    #panel-share .share-section { border-top: 0; margin-top: 0; padding-top: 0; }
+    #panel-more .option-toggle:first-child { margin-top: 0; }
+
+    @media (orientation: landscape) and (max-height: 500px) {
+      .settings-tabs { padding-bottom: 4px; margin-bottom: 6px; }
+      .settings-tabs button { min-height: 30px; }
+      .actions { padding-top: 5px; margin-top: 5px; }
+    }
+    @media (max-width: 380px) {
+      .settings-tabs { font-size: 11px; }
+    }
     @media (max-width: 340px) {
       header { gap: 0.167em 0.5em; }
+      #modal { padding-left: 8px; padding-right: 8px; }
+      form { padding-left: 8px; padding-right: 8px; }
+      .settings-tabs { font-size: 11px; gap: 1px; }
+      .settings-tabs button { padding-left: 0; padding-right: 0; }
     }
   </style>
 </head>
@@ -336,23 +378,33 @@
 
   <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <form id="form" autocomplete="off" tabindex="-1">
-      <h2 id="modal-title">&gt; your fish</h2>
-      <div class="fields" id="fish-list"></div>
-      <div class="list-tools">
-        <button id="add-fish" type="button">[+ add fish]</button>
-        <button id="settings-clean" type="button">[clean tank]</button>
-        <span id="fish-count"></span>
+      <h2 id="modal-title">&gt; settings</h2>
+      <div id="settings-tabs" class="settings-tabs" role="tablist" aria-label="Settings sections">
+        <button id="tab-fish" type="button" role="tab" aria-controls="panel-fish" aria-selected="true" data-tab="fish">[fish]</button>
+        <button id="tab-family" type="button" role="tab" aria-controls="panel-family" aria-selected="false" data-tab="family">[family]</button>
+        <button id="tab-journal" type="button" role="tab" aria-controls="panel-journal" aria-selected="false" data-tab="journal">[journal]<span id="journal-tab-dot" class="journal-tab-dot" aria-label="Unread entries" hidden></span></button>
+        <button id="tab-share" type="button" role="tab" aria-controls="panel-share" aria-selected="false" data-tab="share">[share]</button>
+        <button id="tab-more" type="button" role="tab" aria-controls="panel-more" aria-selected="false" data-tab="more">[more]</button>
       </div>
-      <button id="allow-babies" class="option-toggle" type="button" aria-pressed="true">[x] Allow babies</button>
-      <p class="help">Friends, play, sleep, and twice-daily meals keep fish happy.<br>Clean about weekly; cleaning removes leftover food.</p>
-      <details class="history-section" id="family-section" open>
-        <summary>&gt; family</summary>
-        <div id="family-tree" class="history-scroll"></div>
-      </details>
-      <details class="history-section" id="journal-section" open>
-        <summary id="journal-summary">&gt; journal</summary>
-        <ol id="journal-list" class="history-scroll"></ol>
-      </details>
+      <div id="settings-content">
+       <section id="panel-fish" class="settings-panel" role="tabpanel" aria-labelledby="tab-fish">
+      <div class="fields" id="fish-list"></div>
+       <div class="list-tools">
+         <button id="add-fish" type="button">[+ add fish]</button>
+         <span id="fish-count"></span>
+       </div>
+       </section>
+       <section id="panel-family" class="settings-panel" role="tabpanel" aria-labelledby="tab-family" hidden>
+        <section class="history-section" id="family-section">
+          <div id="family-tree" class="history-scroll"></div>
+        </section>
+       </section>
+       <section id="panel-journal" class="settings-panel" role="tabpanel" aria-labelledby="tab-journal" hidden>
+        <section class="history-section" id="journal-section">
+          <ol id="journal-list" class="history-scroll"></ol>
+        </section>
+       </section>
+       <section id="panel-share" class="settings-panel" role="tabpanel" aria-labelledby="tab-share" hidden>
       <div class="share-section" id="share-section">
         <div class="share-head"><span class="share-title">&gt; shared tank</span><span class="share-status" id="share-status" aria-live="polite"></span></div>
         <div class="share-code" id="share-code" hidden></div>
@@ -395,6 +447,14 @@
           </div>
         </div>
         <p class="share-message" id="share-message"></p>
+      </div>
+       </section>
+       <section id="panel-more" class="settings-panel" role="tabpanel" aria-labelledby="tab-more" hidden>
+        <button id="allow-babies" class="option-toggle" type="button" aria-pressed="true">[x] Allow babies</button>
+        <button id="settings-clean" class="option-toggle" type="button">[clean tank]</button>
+        <p class="help">Friends, play, sleep, and twice-daily meals keep fish happy.<br>Clean about weekly; cleaning removes leftover food.</p>
+        <p class="help">Tap the aquarium to drop food. Use the speaker icon to turn aquarium sounds on or off.</p>
+       </section>
       </div>
       <div class="actions">
         <button id="cancel" type="button">[cancel]</button>
@@ -1243,7 +1303,10 @@
   }
   function renderJournalDot() {
     const dot = document.getElementById('journal-dot');
-    if (dot) dot.hidden = !journalUnread.some(function (id) { return journalIds.has(id); });
+    const unread = journalUnread.some(function (id) { return journalIds.has(id); });
+    if (dot) dot.hidden = !unread;
+    const tabDot = document.getElementById('journal-tab-dot');
+    if (tabDot) tabDot.hidden = !unread;
   }
   function journalDateNode(time) {
     const el = document.createElement('time');
@@ -1276,6 +1339,8 @@
       li.appendChild(body);
       root.appendChild(li);
     });
+    const journalPanel = document.getElementById('panel-journal');
+    if (modal.classList.contains('open') && journalPanel && !journalPanel.hidden) clearJournalUnread();
     root.scrollTop = scroll;
   }
 
@@ -3071,7 +3136,7 @@
         if (drafts.length <= 1) return;
         const at = drafts.indexOf(draft);
         if (at !== -1) drafts.splice(at, 1);
-        const panel = document.getElementById('form');
+        const panel = document.getElementById('settings-content');
         const scroll = panel.scrollTop;
         renderManager();
         panel.scrollTop = scroll;
@@ -3198,6 +3263,67 @@
     document.getElementById('fish-count').textContent = drafts.length + '/' + MAX_FISH + ' fish';
   }
 
+  const SETTINGS_TABS = ['fish', 'family', 'journal', 'share', 'more'];
+  let activeSettingsTab = 'fish';
+  const settingsTabScroll = {};
+  try {
+    const remembered = window.sessionStorage.getItem('fishy.settings.tab');
+    if (SETTINGS_TABS.indexOf(remembered) !== -1) activeSettingsTab = remembered;
+  } catch (e) {}
+
+  function selectSettingsTab(name, switching) {
+    if (SETTINGS_TABS.indexOf(name) === -1) name = 'fish';
+    const content = document.getElementById('settings-content');
+    if (switching && name !== activeSettingsTab) {
+      settingsTabScroll[activeSettingsTab] = content.scrollTop;
+      const focused = document.activeElement;
+      const previous = document.getElementById('panel-' + activeSettingsTab);
+      if (focused && previous && previous.contains(focused) && focused.tagName === 'INPUT') focused.blur();
+    }
+    activeSettingsTab = name;
+    try { window.sessionStorage.setItem('fishy.settings.tab', name); } catch (e) {}
+    SETTINGS_TABS.forEach(function (tab) {
+      const selected = tab === name;
+      const button = document.getElementById('tab-' + tab);
+      button.setAttribute('aria-selected', selected ? 'true' : 'false');
+      button.tabIndex = selected ? 0 : -1;
+      document.getElementById('panel-' + tab).hidden = !selected;
+    });
+    if (name === 'family') renderFamily();
+    if (name === 'journal') {
+      renderJournal();
+      clearJournalUnread();
+    }
+    renderJournalDot();
+    content.scrollTop = switching ? (settingsTabScroll[name] || 0) : 0;
+  }
+
+  SETTINGS_TABS.forEach(function (name, index) {
+    const button = document.getElementById('tab-' + name);
+    button.addEventListener('click', function () {
+      selectSettingsTab(name, true);
+    });
+    button.addEventListener('focus', function () {
+      if (!pointerInteraction) button.classList.add('keyboard-focus');
+    });
+    button.addEventListener('blur', function () {
+      button.classList.remove('keyboard-focus');
+    });
+    button.addEventListener('keydown', function (e) {
+      let next = -1;
+      if (e.key === 'ArrowRight') next = (index + 1) % SETTINGS_TABS.length;
+      else if (e.key === 'ArrowLeft') next = (index + SETTINGS_TABS.length - 1) % SETTINGS_TABS.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = SETTINGS_TABS.length - 1;
+      if (next !== -1) {
+        e.preventDefault();
+        pointerInteraction = false;
+        selectSettingsTab(SETTINGS_TABS[next], true);
+        document.getElementById('tab-' + SETTINGS_TABS[next]).focus();
+      }
+    });
+  });
+
   function openRename(index) {
     previousFocus = document.activeElement;
     drafts = fish.map(settingsDraft);
@@ -3206,13 +3332,13 @@
     renderManager();
     renderFamily();
     renderJournal();
-    clearJournalUnread();
-    renderJournalDot();
+    SETTINGS_TABS.forEach(function (tab) { settingsTabScroll[tab] = 0; });
     modal.classList.add('open');
+    selectSettingsTab(activeSettingsTab, false);
     // Focus the dialog itself so opening settings doesn't immediately raise the keyboard.
     const panel = document.getElementById('form');
     panel.focus();
-    panel.scrollTop = 0;
+    document.getElementById('settings-content').scrollTop = 0;
   }
 
   // iOS shrinks and shifts the visual viewport when the keyboard opens.
@@ -3238,7 +3364,7 @@
       modal.style.height = Math.round(vv.height) + 'px';
     }
     if (reveal) {
-      const panel = document.getElementById('form');
+      const panel = document.getElementById('settings-content');
       const outer = panel.getBoundingClientRect();
       const inner = input.getBoundingClientRect();
       if (inner.top < outer.top + 8) {
@@ -3293,7 +3419,7 @@
 
   function closeRename() {
     clearTimeout(settingsViewportTimer);
-    clearJournalUnread();
+    if (activeSettingsTab === 'journal') clearJournalUnread();
     modal.style.top = '';
     modal.style.bottom = '';
     modal.style.height = '';
@@ -3326,7 +3452,7 @@
     drafts.push({ fish: null, name: name, color: color, sex: drafts.length % 2 ? 'female' : 'male',
       trait: initialTraits.trait, trait2: initialTraits.trait2, predictedId: predictedId });
     renderManager();
-    const panel = document.getElementById('form');
+    const panel = document.getElementById('settings-content');
     const last = fishList.lastElementChild;
     if (last) {
       const overflow = last.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom + 8;
@@ -3480,7 +3606,7 @@
     if (e.key === 'Tab') {
       const focusable = Array.prototype.filter.call(
         document.getElementById('form').querySelectorAll('input, button, select, summary'),
-        function (el) { return !el.disabled; }
+        function (el) { return !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0; }
       );
       const i = focusable.indexOf(document.activeElement);
       if (e.shiftKey && i <= 0) {
