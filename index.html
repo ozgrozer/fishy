@@ -297,6 +297,13 @@
             <button id="share-confirm-no" type="button">[cancel]</button>
           </div>
         </div>
+        <div class="share-panel" id="share-restore-panel" hidden>
+          <p>Restore your previous tank? This phone will stop syncing with the shared tank.</p>
+          <div class="share-row">
+            <button id="share-restore-yes" type="button">[yes, restore]</button>
+            <button id="share-restore-no" type="button">[cancel]</button>
+          </div>
+        </div>
         <div class="share-panel" id="share-delete-panel" hidden>
           <p>This deletes the shared tank for everyone. Your fish stay on this phone.</p>
           <div class="share-row">
@@ -2757,6 +2764,7 @@
   const SYNC_DEFAULT_KEY = 'sb_publishable_LunC7osHmR80DEx7lGXOdQ_tAx5e1M-';
   const SYNC_INFO_KEY = 'fishy.sync.v1';
   const BACKUP_KEY = 'fishy.backup.v1';
+  const RESTORED_BACKUP_KEY = 'fishy.backup.restored.v1';
   const SYNC_NOTICE_KEY = 'fishy.sync.notice.v1';
   const SYNC_PUSH_DELAY = 3000;
   const SYNC_PULL_INTERVAL = 45000;
@@ -2934,7 +2942,9 @@
     document.getElementById('share-leave').hidden = !active;
     document.getElementById('share-delete').hidden = !isTankOwner();
     if (!isTankOwner()) document.getElementById('share-delete-panel').hidden = true;
-    document.getElementById('share-restore').hidden = !backupInfo;
+    const canRestore = hasRestorableBackup();
+    document.getElementById('share-restore').hidden = !canRestore;
+    if (!canRestore) document.getElementById('share-restore-panel').hidden = true;
   }
   function setDeletedNotice(showToast) {
     const message = 'This shared tank was deleted';
@@ -3502,6 +3512,7 @@
     pendingJoin = null;
     save();
     const backup = { savedAt: Date.now(), tankSavedAt: latestSnapshot.savedAt, state: latestSnapshot, fromCode: syncActive() ? syncInfo.code : '' };
+    writeJsonLocal(RESTORED_BACKUP_KEY, null);
     writeJsonLocal(BACKUP_KEY, backup);
     dbPutKey(BACKUP_KEY, backup).then(function () {
       backupInfo = backup;
@@ -3520,6 +3531,7 @@
         syncInfo = { code: join.code, version: join.version, dirty: false, syncedAt: Date.now(), owner: false };
         clearDeletedNotice();
         adoptSnapshot(join.state);
+        refreshSettingsFish();
         storeSyncInfo();
         syncTrackIds = currentIds();
         syncTrackBabies = babyNoticeUntil;
@@ -3539,16 +3551,107 @@
     setSyncStatus('off');
   }
 
-  function restorePreviousTank() {
-    if (!backupInfo || !backupInfo.state || !validSave(backupInfo.state)) return;
-    const backup = backupInfo;
-    if (syncActive()) {
-      syncInfo = null;
-      storeSyncInfo();
+  function validBackup(backup) {
+    return !!backup && typeof backup === 'object' && validSave(backup.state)
+      && backup.state.fish.some(function (f) { return f && typeof f === 'object'; });
+  }
+  function backupIdentity(backup) {
+    return backup ? String(backup.savedAt || 0) + ':' + String(backup.tankSavedAt || 0) : '';
+  }
+  function wasBackupRestored(backup) {
+    const restored = readJsonLocal(RESTORED_BACKUP_KEY);
+    return !!backup && typeof restored === 'string' && restored === backupIdentity(backup);
+  }
+  function hasRestorableBackup() {
+    if (!validBackup(backupInfo) || restoringBackup) return false;
+    const previous = backupInfo.state.fish.filter(function (f) { return f && typeof f === 'object'; }).slice(0, MAX_FISH);
+    if (previous.length !== fish.length) return true;
+    for (let i = 0; i < previous.length; i++) {
+      const a = previous[i], b = fish[i];
+      if (cleanName(a.name, i) !== b.name || !sameBirth(a, b) || !sameBirth(b, a)) return true;
+      if (a.color && a.color !== b.color) return true;
+      if ((a.sex === 'male' || a.sex === 'female') && a.sex !== b.sex) return true;
     }
-    adoptSnapshot(backup.state);
-    shareMessage('Your previous tank is back on this phone.');
+    if ((backupInfo.state.allowBabies !== false) !== allowBabies) return true;
+    return syncActive();
+  }
+
+  function refreshSettingsFish() {
+    if (!modal.classList.contains('open')) return;
+    drafts = fish.map(function (f) { return { fish: f, name: f.name, color: f.color, sex: f.sex }; });
+    babiesDraft = allowBabies;
+    updateBabiesToggle();
+    renderManager();
+  }
+
+  // Save the restored tank and remove the backup together in the mirror.
+  function persistRestoredTank(snapshot) {
+    return openDatabase().then(function (db) {
+      return new Promise(function (resolve) {
+        if (!db) { resolve(false); return; }
+        try {
+          const tx = db.transaction('state', 'readwrite');
+          const store = tx.objectStore('state');
+          store.put(snapshot, CONFIG.storageKey);
+          store.delete(BACKUP_KEY);
+          if (syncActive()) store.put(syncInfo, SYNC_INFO_KEY);
+          else store.delete(SYNC_INFO_KEY);
+          tx.oncomplete = function () { resolve(true); };
+          tx.onerror = function () { resolve(false); };
+          tx.onabort = function () { resolve(false); };
+        } catch (e) { resolve(false); }
+      });
+    }, function () { return false; });
+  }
+
+  let restoringBackup = false;
+  function restorePreviousTank() {
+    if (!validBackup(backupInfo) || restoringBackup) return;
+    if (syncActive()) {
+      document.getElementById('share-delete-panel').hidden = true;
+      document.getElementById('share-restore-panel').hidden = false;
+      return;
+    }
+    performRestore();
+  }
+
+  function performRestore() {
+    if (!validBackup(backupInfo) || restoringBackup) return;
+    const backup = backupInfo;
+    document.getElementById('share-restore-panel').hidden = true;
+    restoringBackup = true;
+    clearTimeout(pushTimer);
+    pushTimer = null;
+    syncInfo = null;
+    storeSyncInfo();
+    syncTrackIds = null;
+    adoptSnapshot(JSON.parse(JSON.stringify(backup.state)));
+    shareMeta = null;
+    save();
+    changedSinceStart = true;
+    const restored = latestSnapshot;
+    const localSaved = readLocal();
+    const savedLocally = !!localSaved && !!restored && JSON.stringify(localSaved) === JSON.stringify(restored);
+    if (savedLocally) {
+      writeJsonLocal(RESTORED_BACKUP_KEY, backupIdentity(backup));
+      writeJsonLocal(BACKUP_KEY, null);
+    }
+    refreshSettingsFish();
+    shareMessage('Restoring previous tank...');
     setSyncStatus('off');
+    persistRestoredTank(restored).then(function (savedMirror) {
+      restoringBackup = false;
+      if (savedLocally || savedMirror) {
+        writeJsonLocal(RESTORED_BACKUP_KEY, backupIdentity(backup));
+        writeJsonLocal(BACKUP_KEY, null);
+        if (!savedMirror) dbPutKey(BACKUP_KEY, null);
+        if (backupInfo === backup) backupInfo = null;
+        shareMessage('Your previous tank is back on this phone.');
+      } else {
+        shareMessage('Could not save the restored tank on this phone. The backup is still available.');
+      }
+      renderShareSection();
+    });
   }
 
   function askDeleteSharedTank() {
@@ -3632,6 +3735,10 @@
       }
     });
     document.getElementById('share-restore').addEventListener('click', restorePreviousTank);
+    document.getElementById('share-restore-yes').addEventListener('click', performRestore);
+    document.getElementById('share-restore-no').addEventListener('click', function () {
+      document.getElementById('share-restore-panel').hidden = true;
+    });
     document.getElementById('share-join-next').addEventListener('click', checkJoinCode);
     document.getElementById('share-join-cancel').addEventListener('click', function () {
       document.getElementById('share-join-panel').hidden = true;
@@ -3676,8 +3783,11 @@
       // Forget the retired custom server setting, which may contain a key.
       writeJsonLocal('fishy.sync.server.v1', null);
       dbPutKey('fishy.sync.server.v1', null);
-      backupInfo = localBackup && validSave(localBackup.state) ? localBackup
-        : (dbValues[1] && validSave(dbValues[1].state) ? dbValues[1] : null);
+      const mirrorBackup = dbValues[1];
+      if (wasBackupRestored(localBackup)) writeJsonLocal(BACKUP_KEY, null);
+      if (wasBackupRestored(mirrorBackup)) dbPutKey(BACKUP_KEY, null);
+      backupInfo = validBackup(localBackup) && !wasBackupRestored(localBackup) ? localBackup
+        : (validBackup(mirrorBackup) && !wasBackupRestored(mirrorBackup) ? mirrorBackup : null);
       if (backupInfo && dropRemovedSettings(backupInfo.state)) {
         writeJsonLocal(BACKUP_KEY, backupInfo);
         dbPutKey(BACKUP_KEY, backupInfo);
