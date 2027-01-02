@@ -191,6 +191,13 @@
     }
     .share-message { color: #8faeae; margin: 8px 0 0; line-height: 1.4; min-height: 1.2em; }
     .share-message:empty { display: none; }
+    #share-delete, #share-delete-yes { color: #ff8b8b; border-color: #a65b5b; }
+    #tank-notice {
+      position: absolute; top: calc(16px + env(safe-area-inset-top)); left: 16px; right: 16px;
+      z-index: 20; padding: 10px 12px; background: #000; border: 1px solid #55d6e8;
+      color: #f2f0e8; text-align: center; font-size: 13px; line-height: 1.4; pointer-events: none;
+    }
+    #tank-notice[hidden] { display: none; }
 
     @media (orientation: landscape) {
       header {
@@ -245,6 +252,7 @@
       </header>
     </section>
   </main>
+  <div id="tank-notice" role="status" aria-live="polite" hidden></div>
 
   <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <form id="form" autocomplete="off" tabindex="-1">
@@ -266,6 +274,7 @@
           <button id="share-copy" type="button" hidden>[copy code]</button>
           <button id="share-now" type="button" hidden>[sync now]</button>
           <button id="share-leave" type="button" hidden>[leave shared tank]</button>
+          <button id="share-delete" type="button" hidden>[delete shared tank]</button>
           <button id="share-restore" type="button" hidden>[restore previous tank]</button>
         </div>
         <div class="share-panel" id="share-join-panel" hidden>
@@ -281,6 +290,13 @@
           <div class="share-row">
             <button id="share-confirm-yes" type="button">[yes, join]</button>
             <button id="share-confirm-no" type="button">[cancel]</button>
+          </div>
+        </div>
+        <div class="share-panel" id="share-delete-panel" hidden>
+          <p>This deletes the shared tank for everyone. Your fish stay on this phone.</p>
+          <div class="share-row">
+            <button id="share-delete-yes" type="button">[yes, delete]</button>
+            <button id="share-delete-no" type="button">[cancel]</button>
           </div>
         </div>
         <p class="share-message" id="share-message"></p>
@@ -2653,12 +2669,13 @@
   const SYNC_DEFAULT_KEY = 'sb_publishable_LunC7osHmR80DEx7lGXOdQ_tAx5e1M-';
   const SYNC_INFO_KEY = 'fishy.sync.v1';
   const BACKUP_KEY = 'fishy.backup.v1';
+  const SYNC_NOTICE_KEY = 'fishy.sync.notice.v1';
   const SYNC_PUSH_DELAY = 3000;
   const SYNC_PULL_INTERVAL = 45000;
   const SYNC_EVENT_KEEP_MS = 14 * DAY_MS;
   const SYNC_TOMBSTONE_KEEP_MS = 90 * DAY_MS;
 
-  let syncInfo = null; // { code, version, dirty, syncedAt }
+  let syncInfo = null; // { code, version, dirty, syncedAt, owner, ownerToken }
   let shareMeta = null; // { events, tombs, fishAt, born, settingsAt }
   let backupInfo = null; // { savedAt, fromCode }
   let syncStatus = 'off';
@@ -2668,6 +2685,13 @@
   let syncTrackIds = null;
   let syncTrackBabies = 0;
   let pendingJoin = null;
+  let deletingTank = false;
+  let noticeTimer = null;
+
+  function isTankOwner() {
+    return syncActive() && syncInfo.owner === true
+      && typeof syncInfo.ownerToken === 'string' && syncInfo.ownerToken.length > 0;
+  }
 
   function syncActive() { return !!(syncInfo && syncInfo.code); }
 
@@ -2819,8 +2843,77 @@
     document.getElementById('share-copy').hidden = !active;
     document.getElementById('share-now').hidden = !active;
     document.getElementById('share-leave').hidden = !active;
+    document.getElementById('share-delete').hidden = !isTankOwner();
+    if (!isTankOwner()) document.getElementById('share-delete-panel').hidden = true;
     document.getElementById('share-restore').hidden = !backupInfo;
   }
+  function setDeletedNotice(showToast) {
+    const message = 'This shared tank was deleted';
+    shareMessage(message + '. These fish stay on this phone.');
+    if (showToast) {
+      const notice = document.getElementById('tank-notice');
+      notice.textContent = message;
+      notice.hidden = false;
+      clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(function () { notice.hidden = true; }, 8000);
+    }
+  }
+
+  // Another phone (or this one) found that the shared tank no longer exists.
+  // Only the connection is removed; the current fish remain saved locally.
+  function sharedTankDeleted() {
+    if (!syncActive()) return;
+    save();
+    syncInfo = null;
+    storeSyncInfo();
+    clearTimeout(pushTimer);
+    pushTimer = null;
+    syncTrackIds = null;
+    shareMeta = null;
+    save();
+    writeJsonLocal(SYNC_NOTICE_KEY, true);
+    dbPutKey(SYNC_NOTICE_KEY, true);
+    setDeletedNotice(true);
+    setSyncStatus('off');
+  }
+
+  function clearDeletedNotice() {
+    writeJsonLocal(SYNC_NOTICE_KEY, null);
+    dbPutKey(SYNC_NOTICE_KEY, null);
+    document.getElementById('tank-notice').hidden = true;
+  }
+
+  // The first sharing version stored the same fields for creators and joiners.
+  // Every join saved a backup of the phone's previous tank; sharing did not.
+  // A backup made before this tank existed belongs to an earlier joined tank.
+  function claimLegacyTank(remote) {
+    const info = syncInfo;
+    if (!info || info.ownerToken || info.claimDone) return Promise.resolve();
+    if (info.owner === undefined) {
+      const hasBackup = !!backupInfo;
+      const created = Date.parse(remote.created_at || '');
+      const backupBeforeTank = hasBackup && typeof backupInfo.savedAt === 'number'
+        && isFinite(created) && backupInfo.savedAt < created;
+      info.owner = !hasBackup || backupBeforeTank;
+      storeSyncInfo();
+    }
+    if (info.owner !== true) return Promise.resolve();
+    return syncRpc('claim_tank', { p_code: info.code }).then(function (token) {
+      if (syncInfo !== info) return;
+      if (typeof token === 'string' && token) {
+        info.owner = true;
+        info.ownerToken = token;
+      } else {
+        info.owner = false;
+      }
+      info.claimDone = true;
+      storeSyncInfo();
+      renderShareSection();
+    }, function () {
+      // A failed request will be retried on the next successful sync.
+    });
+  }
+
   function shareMessage(text) {
     document.getElementById('share-message').textContent = text || '';
   }
@@ -3176,15 +3269,23 @@
     if (navigator.onLine === false) { setSyncStatus('offline'); return Promise.resolve(false); }
     syncBusy = true;
     setSyncStatus('syncing');
-    const code = syncInfo.code;
+    const info = syncInfo;
+    const code = info.code;
     return syncRpc('get_tank', { p_code: code }).then(function (remote) {
-      if (!syncActive() || syncInfo.code !== code) return false;
+      if (syncInfo !== info) return false;
+      if (remote === null) {
+        sharedTankDeleted();
+        return false;
+      }
       if (!remote || !validSave(remote.state)) {
         const err = new Error('missing');
         err.missing = true;
         throw err;
       }
-      return mergeRemoteAndPush(remote, 0);
+      return claimLegacyTank(remote).then(function () {
+        if (syncInfo !== info) return false;
+        return mergeRemoteAndPush(remote, 0);
+      });
     }).then(function (ok) {
       syncBusy = false;
       if (ok) setSyncStatus(idleSyncStatus());
@@ -3201,7 +3302,8 @@
 
   function mergeRemoteAndPush(remote, attempt) {
 
-    const code = syncInfo.code;
+    const info = syncInfo;
+    const code = info.code;
     const remoteVersion = typeof remote.version === 'number' ? remote.version : Number(remote.version) || 0;
     const local = localSnapshot();
     const remoteChanged = remoteVersion !== syncInfo.version || attempt > 0;
@@ -3222,7 +3324,11 @@
     syncInfo.dirty = true;
     storeSyncInfo();
     return syncRpc('put_tank', { p_code: code, p_state: merged, p_base_version: remoteVersion }).then(function (res) {
-      if (!syncActive() || syncInfo.code !== code) return false;
+      if (syncInfo !== info) return false;
+      if (res && res.error === 'not_found') {
+        sharedTankDeleted();
+        return false;
+      }
       if (res && res.ok) {
         syncInfo.version = Number(res.version) || remoteVersion + 1;
         syncInfo.dirty = false;
@@ -3248,10 +3354,11 @@
     shareMeta = meta;
     save();
     const snap = latestSnapshot;
-    syncRpc('create_tank', { p_state: snap }).then(function (code) {
-      const normalized = normalizeCode(code);
-      if (!normalized) throw new Error('bad code');
-      syncInfo = { code: normalized, version: 1, dirty: false, syncedAt: Date.now() };
+    syncRpc('create_tank', { p_state: snap }).then(function (created) {
+      const normalized = created && normalizeCode(created.code);
+      if (!normalized || typeof created.owner_token !== 'string' || !created.owner_token) throw new Error('bad code');
+      syncInfo = { code: normalized, version: 1, dirty: false, syncedAt: Date.now(), owner: true, ownerToken: created.owner_token };
+      clearDeletedNotice();
       storeSyncInfo();
       syncTrackIds = currentIds();
       syncTrackBabies = babyNoticeUntil;
@@ -3306,10 +3413,19 @@
     dbPutKey(BACKUP_KEY, backup).then(function () {
       backupInfo = backup;
       // Fetch again so the newest shared state is adopted.
+      let deleted = false;
       return syncRpc('get_tank', { p_code: join.code }).then(function (remote) {
-        if (remote && validSave(remote.state)) join.state = remote.state, join.version = Number(remote.version) || join.version;
+        if (remote === null) deleted = true;
+        else if (remote && validSave(remote.state)) join.state = remote.state, join.version = Number(remote.version) || join.version;
       }, function () {}).then(function () {
-        syncInfo = { code: join.code, version: join.version, dirty: false, syncedAt: Date.now() };
+        if (deleted) {
+          document.getElementById('share-confirm-panel').hidden = true;
+          setDeletedNotice(true);
+          renderShareSection();
+          return;
+        }
+        syncInfo = { code: join.code, version: join.version, dirty: false, syncedAt: Date.now(), owner: false };
+        clearDeletedNotice();
         adoptSnapshot(join.state);
         storeSyncInfo();
         syncTrackIds = currentIds();
@@ -3342,6 +3458,49 @@
     setSyncStatus('off');
   }
 
+  function askDeleteSharedTank() {
+    if (!isTankOwner() || deletingTank) return;
+    document.getElementById('share-delete-panel').hidden = false;
+  }
+
+  function deleteSharedTank() {
+    if (!isTankOwner() || deletingTank) return;
+    const info = syncInfo;
+    if (navigator.onLine === false) {
+      shareMessage('You are offline. Connect to the internet to delete the shared tank.');
+      return;
+    }
+    deletingTank = true;
+    shareMessage('deleting...');
+    syncRpc('delete_tank', { p_code: info.code, p_owner_token: info.ownerToken }).then(function (res) {
+      deletingTank = false;
+      if (syncInfo !== info) return;
+      if (res && res.ok) {
+        save();
+        syncInfo = null;
+        storeSyncInfo();
+        clearTimeout(pushTimer);
+        pushTimer = null;
+        syncTrackIds = null;
+        shareMeta = null;
+        save();
+        shareMessage('Shared tank deleted. These fish stay on this phone.');
+        setSyncStatus('off');
+      } else if (res && res.error === 'not_found') {
+        sharedTankDeleted();
+      } else {
+        shareMessage('Could not delete the shared tank. Only the phone that created it can delete it.');
+      }
+    }, function () {
+      deletingTank = false;
+      if (syncInfo === info) {
+        shareMessage(navigator.onLine === false
+          ? 'You are offline. Connect to the internet to delete the shared tank.'
+          : 'Could not delete the shared tank right now. Please try again.');
+      }
+    });
+  }
+
   function copyShareCode() {
     if (!syncActive()) return;
     const text = syncInfo.code;
@@ -3371,6 +3530,14 @@
     document.getElementById('share-copy').addEventListener('click', copyShareCode);
     document.getElementById('share-now').addEventListener('click', function () { syncNow('manual'); });
     document.getElementById('share-leave').addEventListener('click', leaveSharedTank);
+    document.getElementById('share-delete').addEventListener('click', askDeleteSharedTank);
+    document.getElementById('share-delete-yes').addEventListener('click', deleteSharedTank);
+    document.getElementById('share-delete-no').addEventListener('click', function () {
+      if (!deletingTank) {
+        document.getElementById('share-delete-panel').hidden = true;
+        shareMessage('');
+      }
+    });
     document.getElementById('share-restore').addEventListener('click', restorePreviousTank);
     document.getElementById('share-join-next').addEventListener('click', checkJoinCode);
     document.getElementById('share-join-cancel').addEventListener('click', function () {
@@ -3395,12 +3562,23 @@
     const localInfo = readJsonLocal(SYNC_INFO_KEY);
     const localBackup = readJsonLocal(BACKUP_KEY);
     return Promise.all([
-      dbGetKey(SYNC_INFO_KEY), dbGetKey(BACKUP_KEY)
+      dbGetKey(SYNC_INFO_KEY), dbGetKey(BACKUP_KEY), dbGetKey(SYNC_NOTICE_KEY)
     ]).then(function (dbValues) {
       syncInfo = validSyncInfo(localInfo) ? localInfo : (validSyncInfo(dbValues[0]) ? dbValues[0] : null);
       if (syncInfo) {
         syncInfo.version = Number(syncInfo.version) || 0;
         syncInfo.dirty = !!syncInfo.dirty;
+        const mirrored = dbValues[0];
+        if (!syncInfo.ownerToken && validSyncInfo(mirrored) && mirrored.code === syncInfo.code
+            && mirrored.owner === true && typeof mirrored.ownerToken === 'string' && mirrored.ownerToken) {
+          syncInfo.owner = true;
+          syncInfo.ownerToken = mirrored.ownerToken;
+          syncInfo.claimDone = true;
+          storeSyncInfo();
+        } else if (syncInfo.owner === true && syncInfo.ownerToken
+            && (!validSyncInfo(mirrored) || mirrored.ownerToken !== syncInfo.ownerToken)) {
+          storeSyncInfo();
+        }
       }
       // Forget the retired custom server setting, which may contain a key.
       writeJsonLocal('fishy.sync.server.v1', null);
@@ -3418,6 +3596,7 @@
       }
       bindShareUi();
       renderShareSection();
+      if (!syncActive() && (readJsonLocal(SYNC_NOTICE_KEY) || dbValues[2])) setDeletedNotice(false);
       if (syncActive()) syncNow('open');
       setInterval(function () {
         if (syncActive() && !document.hidden) syncNow('interval');
