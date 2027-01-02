@@ -3,7 +3,7 @@
 
 const SCOPE = self.registration.scope;
 const CACHE_PREFIX = 'fishy-' + new URL(SCOPE).pathname + '-';
-const CACHE_VERSION = 'v18';
+const CACHE_VERSION = 'v19';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const HOME = new URL('index.html', SCOPE).href;
 const ASSETS = [
@@ -73,14 +73,17 @@ self.addEventListener('fetch', function (event) {
   // Keep the worker alive for the background refresh, including when offline.
   event.waitUntil(update.then(function () {}, function () {}));
 
+  // Network first so a newly deployed index.html is used immediately.
+  // The cache is only the offline fallback.
   event.respondWith(
-    cachePromise.then(function (cache) {
-      return cache.match(key);
+    update.then(function (response) {
+      if (response) return response;
+      return cachePromise.then(function (cache) { return cache.match(key); });
     }).catch(function () {
-      return null;
-    }).then(function (cached) {
-      if (cached) return cached;
-      return update.catch(function () {
+      return cachePromise.then(function (cache) {
+        return cache.match(key);
+      }).then(function (cached) {
+        if (cached) return cached;
         if (request.mode === 'navigate') {
           return cachePromise.then(function (cache) { return cache.match(HOME); })
             .then(function (home) {
