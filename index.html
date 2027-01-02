@@ -95,27 +95,29 @@
       color: inherit; font-size: inherit; cursor: pointer;
       touch-action: manipulation;
     }
-    #settings, #clean {
+    #settings, #clean, #sound {
       position: absolute; top: 0; bottom: auto; right: 0; z-index: 2;
       pointer-events: auto;
       display: flex; align-items: center; justify-content: center;
       width: 1.333em; height: 1.5em; color: #55d6e8;
     }
     #clean { right: 2em; }
-    #settings svg, #clean svg { display: block; width: 1.333em; height: 1.333em; }
+    #sound { right: 4em; }
+    #settings svg, #clean svg, #sound svg { display: block; width: 1.333em; height: 1.333em; }
     /* Enlarge invisible tap areas outward, keeping the visible icons together. */
-    #settings::after, #clean::after {
+    #settings::after, #clean::after, #sound::after {
       content: ''; position: absolute; top: -1.5em; height: 3.333em;
       width: 3.333em;
     }
-    #clean::after { right: -0.333em; }
+    #clean::after { right: -0.333em; width: 2em; }
+    #sound::after { right: -0.333em; width: 2.067em; }
     #settings::after { left: -0.333em; width: 3.667em; }
 
     #water-line {
       order: -1;
       grid-column: 1 / -1;
       display: flex; align-items: center; min-width: 0; white-space: nowrap;
-      min-height: 1.5em; padding-right: 3.833em;
+      min-height: 1.5em; padding-right: 5.833em;
     }
     header .label { color: #55d6e8; }
     .stats {
@@ -271,6 +273,19 @@
     <section id="tank">
       <canvas id="canvas" aria-label="Aquarium. Tap to drop food for the fish."></canvas>
       <header>
+        <button id="sound" type="button" aria-label="Aquarium sound" title="Aquarium sound" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M11 5 6 9H3v6h3l5 4V5z"/>
+            <g id="sound-on" visibility="hidden">
+              <path d="M15 9a4 4 0 0 1 0 6"/>
+              <path d="M18 6a8 8 0 0 1 0 12"/>
+            </g>
+            <g id="sound-off">
+              <path d="m16 9 5 6"/>
+              <path d="m21 9-5 6"/>
+            </g>
+          </svg>
+        </button>
         <button id="clean" type="button" aria-label="Clean tank" title="Clean tank">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
             <path d="M20 11a8 8 0 1 0-2.3 5.7"/>
@@ -1094,7 +1109,7 @@
       const section = sections[i];
       const sr = section.getBoundingClientRect();
       const right = section.id === 'water-line'
-        ? document.getElementById('clean').getBoundingClientRect().left
+        ? document.getElementById('sound').getBoundingClientRect().left
         : sr.right;
       for (let j = 0; j < section.children.length; j++) {
         const r = section.children[j].getBoundingClientRect();
@@ -1125,6 +1140,7 @@
       hud.style.fontSize = size + 'px';
       const waterHeight = document.getElementById('water-line').getBoundingClientRect().height + 'px';
       document.getElementById('clean').style.height = waterHeight;
+      document.getElementById('sound').style.height = waterHeight;
       document.getElementById('settings').style.height = waterHeight;
     }
 
@@ -2377,7 +2393,7 @@
     if (!W || modal.classList.contains('open') || inSettings(e)) return false;
     let el = e.target;
     while (el) {
-      if (el.id === 'settings' || el.id === 'clean' || el.id === 'modal') return false;
+      if (el.id === 'settings' || el.id === 'clean' || el.id === 'sound' || el.id === 'modal') return false;
       el = el.parentNode;
     }
     return true;
@@ -3876,6 +3892,404 @@
       renderShareSection();
     });
   }
+
+  // ---- Aquarium sound (this phone only) -----------------------------------
+  const SOUND_KEY = 'fishy.sound.v1';
+  const soundButton = document.getElementById('sound');
+  let soundEnabled = readJsonLocal(SOUND_KEY) === true;
+  let soundChanged = false;
+  let audio = null;
+  let audioStopTimer = null;
+  let audioMaster = null;
+  let audioEffects = null;
+  let audioPumpFilter = null;
+  let audioWaterFilter = null;
+  let audioWaterGain = null;
+  let audioNoise = null;
+  let audioVoices = [];
+  let audioMixClock = 1;
+  let audioLast = {};
+  let audioCleanBursts = 0;
+  let audioCleanClock = 0;
+  const AUDIO_MAX_VOICES = 6;
+
+  function renderSoundButton() {
+    soundButton.setAttribute('aria-pressed', soundEnabled ? 'true' : 'false');
+    document.getElementById('sound-on').setAttribute('visibility', soundEnabled ? 'visible' : 'hidden');
+    document.getElementById('sound-off').setAttribute('visibility', soundEnabled ? 'hidden' : 'visible');
+    const label = soundEnabled ? 'Turn aquarium sound off' : 'Turn aquarium sound on';
+    soundButton.setAttribute('aria-label', label);
+    soundButton.title = label;
+  }
+
+  function audioPan(x) {
+    return W > 0 ? clamp((x / W) * 1.6 - 0.8, -0.8, 0.8) : 0;
+  }
+
+  function buildAudio() {
+    const ctx = audio;
+    audioMaster = ctx.createGain();
+    audioMaster.gain.value = 0;
+    audioMaster.connect(ctx.destination);
+    audioEffects = ctx.createGain();
+    audioEffects.gain.value = 1;
+    audioEffects.connect(audioMaster);
+
+    // One reusable buffer of softened noise, crossfaded at its loop boundary.
+    const length = Math.floor(ctx.sampleRate * 3);
+    audioNoise = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = audioNoise.getChannelData(0);
+    let brown = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      brown = (brown + 0.035 * white) / 1.035;
+      data[i] = brown * 2.8 + white * 0.18;
+    }
+    const overlap = Math.floor(ctx.sampleRate * 0.05);
+    for (let i = 0; i < overlap; i++) {
+      const t = i / overlap;
+      const end = length - overlap + i;
+      data[end] = data[end] * (1 - t) + data[i] * t;
+    }
+
+    const waterNoise = ctx.createBufferSource();
+    waterNoise.buffer = audioNoise;
+    waterNoise.loop = true;
+    audioWaterFilter = ctx.createBiquadFilter();
+    audioWaterFilter.type = 'lowpass';
+    audioWaterFilter.frequency.value = 850;
+    audioWaterFilter.Q.value = 0.5;
+    audioWaterGain = ctx.createGain();
+    audioWaterGain.gain.value = 0.22;
+    waterNoise.connect(audioWaterFilter);
+    audioWaterFilter.connect(audioWaterGain);
+    audioWaterGain.connect(audioMaster);
+
+    const swell = ctx.createOscillator();
+    swell.type = 'sine';
+    swell.frequency.value = 0.13;
+    const swellDepth = ctx.createGain();
+    swellDepth.gain.value = 0.06;
+    swell.connect(swellDepth);
+    swellDepth.connect(audioWaterGain.gain);
+
+    const ripple = ctx.createOscillator();
+    ripple.type = 'sine';
+    ripple.frequency.value = 0.31;
+    const rippleDepth = ctx.createGain();
+    rippleDepth.gain.value = 160;
+    ripple.connect(rippleDepth);
+    rippleDepth.connect(audioWaterFilter.frequency);
+
+    const pump = ctx.createOscillator();
+    pump.type = 'triangle';
+    pump.frequency.value = 58;
+    const pumpHigh = ctx.createOscillator();
+    pumpHigh.type = 'sine';
+    pumpHigh.frequency.value = 116;
+    audioPumpFilter = ctx.createBiquadFilter();
+    audioPumpFilter.type = 'lowpass';
+    audioPumpFilter.frequency.value = 260;
+    const pumpGain = ctx.createGain();
+    pumpGain.gain.value = 0.055;
+    const highGain = ctx.createGain();
+    highGain.gain.value = 0.3;
+    pump.connect(audioPumpFilter);
+    pumpHigh.connect(highGain);
+    highGain.connect(audioPumpFilter);
+    audioPumpFilter.connect(pumpGain);
+    pumpGain.connect(audioMaster);
+
+    waterNoise.start(0);
+    swell.start(0);
+    ripple.start(0);
+    pump.start(0);
+    pumpHigh.start(0);
+  }
+
+  function fadeAudio(value, seconds) {
+    if (!audio || !audioMaster) return;
+    const gain = audioMaster.gain;
+    const now = audio.currentTime;
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(gain.value, now);
+    gain.linearRampToValueAtTime(value, now + seconds);
+  }
+
+  function resumeAudio() {
+    if (!audio || !soundEnabled || document.hidden || audio.state === 'closed') return;
+    clearTimeout(audioStopTimer);
+    audioStopTimer = null;
+    try {
+      if (audio.state !== 'running') {
+        const result = audio.resume();
+        if (result && typeof result.catch === 'function') result.catch(function () {});
+      }
+      audioMixClock = 1;
+      fadeAudio(0.16 + 0.14 * lightLevel(), 0.8);
+      updateAudioMix(1);
+    } catch (e) {}
+  }
+
+  // Only called directly from a tap, click, or key press.
+  function unlockAudio() {
+    if (!soundEnabled || document.hidden) return;
+    try {
+      if (!audio) {
+        const Audio = window.AudioContext || window.webkitAudioContext;
+        if (!Audio) return;
+        audio = new Audio();
+        try {
+          buildAudio();
+        } catch (e) {
+          try { audio.close(); } catch (ignored) {}
+          audio = null;
+          throw e;
+        }
+      }
+      if (audio.state !== 'running' || audioStopTimer || audioMaster.gain.value === 0) resumeAudio();
+    } catch (e) {}
+  }
+
+  function releaseAudioVoice(voice) {
+    const index = audioVoices.indexOf(voice);
+    if (index === -1) return;
+    audioVoices.splice(index, 1);
+    voice.source.onended = null;
+    voice.nodes.forEach(function (node) {
+      try { node.disconnect(); } catch (e) {}
+    });
+  }
+
+  function silenceAudio(immediate) {
+    if (!audio) return;
+    clearTimeout(audioStopTimer);
+    audioCleanBursts = 0;
+    audioVoices.slice().forEach(function (voice) {
+      if (immediate) {
+        try { voice.source.stop(); } catch (e) {}
+        releaseAudioVoice(voice);
+      }
+    });
+    function suspend() {
+      audioStopTimer = null;
+      if (soundEnabled && !document.hidden) return;
+      audioVoices.slice().forEach(function (voice) {
+        try { voice.source.stop(); } catch (e) {}
+        releaseAudioVoice(voice);
+      });
+      try {
+        const result = audio.suspend();
+        if (result && typeof result.catch === 'function') result.catch(function () {});
+      } catch (e) {}
+    }
+    if (immediate) {
+      audioMaster.gain.cancelScheduledValues(audio.currentTime);
+      audioMaster.gain.setValueAtTime(0, audio.currentTime);
+      suspend();
+    } else {
+      fadeAudio(0, 0.35);
+      audioStopTimer = setTimeout(suspend, 380);
+    }
+  }
+
+  function audioReady() {
+    return !!audio && soundEnabled && !document.hidden && audio.state === 'running';
+  }
+
+  function updateAudioMix(dt) {
+    if (!audio || !soundEnabled || document.hidden) return;
+    audioMixClock += dt;
+    if (audioMixClock < 1) return;
+    audioMixClock = 0;
+    const light = lightLevel();
+    const murk = clamp((100 - water) / 100, 0, 1);
+    const now = audio.currentTime;
+    audioWaterFilter.frequency.setTargetAtTime((320 + 550 * light) * (1 - 0.5 * murk), now, 0.8);
+    audioPumpFilter.frequency.setTargetAtTime(300 - 170 * murk - 30 * (1 - light), now, 0.8);
+    audioWaterGain.gain.setTargetAtTime(0.12 + 0.10 * light, now, 0.8);
+    audioEffects.gain.setTargetAtTime(0.65 + 0.35 * light, now, 0.8);
+    audioMaster.gain.setTargetAtTime(0.16 + 0.14 * light, now, 0.8);
+  }
+
+  function audioVoice(kind, x, startFreq, endFreq, duration, volume, options) {
+    if (!audioReady() || audioVoices.length >= AUDIO_MAX_VOICES) return false;
+    options = options || {};
+    const now = audio.currentTime + (options.delay || 0);
+    let source = null;
+    const nodes = [];
+    try {
+      if (kind === 'noise') {
+        source = audio.createBufferSource();
+        source.buffer = audioNoise;
+      } else {
+        source = audio.createOscillator();
+        source.type = kind;
+        source.frequency.setValueAtTime(startFreq, now);
+        source.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
+      }
+      nodes.push(source);
+      let last = source;
+      if (kind === 'noise') {
+        const filter = audio.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.Q.value = options.q || 0.8;
+        filter.frequency.setValueAtTime(startFreq, now);
+        filter.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
+        last.connect(filter);
+        last = filter;
+        nodes.push(filter);
+      }
+      const gain = audio.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(volume, now + Math.min(duration * 0.3, options.attack || 0.012));
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      last.connect(gain);
+      last = gain;
+      nodes.push(gain);
+      if (typeof audio.createStereoPanner === 'function') {
+        const pan = audio.createStereoPanner();
+        pan.pan.value = audioPan(x);
+        last.connect(pan);
+        last = pan;
+        nodes.push(pan);
+      }
+      last.connect(audioEffects);
+      const voice = { source: source, nodes: nodes };
+      audioVoices.push(voice);
+      source.onended = function () { releaseAudioVoice(voice); };
+      if (kind === 'noise') source.start(now, Math.random() * 0.8);
+      else source.start(now);
+      source.stop(now + duration + 0.03);
+      return true;
+    } catch (e) {
+      nodes.forEach(function (node) { try { node.disconnect(); } catch (ignored) {} });
+      for (let i = audioVoices.length - 1; i >= 0; i--) {
+        if (audioVoices[i].source === source) releaseAudioVoice(audioVoices[i]);
+      }
+      return false;
+    }
+  }
+
+  function audioThrottle(name, interval) {
+    const now = Date.now();
+    if (audioLast[name] && now - audioLast[name] < interval) return false;
+    audioLast[name] = now;
+    return true;
+  }
+
+  function soundBubble(b) {
+    if (!audioReady()) return;
+    const night = lightLevel() < 0.35;
+    if (!audioThrottleCheck('bubble', night ? 1100 : 240)) return;
+    if (night && Math.random() < 0.55) {
+      audioThrottle('bubble', 1100);
+      return;
+    }
+    if (audioVoices.length >= 4 && audioCleanBursts === 0) return;
+    audioThrottle('bubble', night ? 1100 : 240);
+    const size = clamp((b.size - 0.55) / 0.3, 0, 1);
+    const base = 330 + (1 - size) * 180 + clamp(1 - b.y / Math.max(1, H), 0, 1) * 70;
+    audioVoice('sine', b.x, base, base * 1.65, 0.075 + size * 0.055, 0.075 + size * 0.025);
+  }
+
+  function audioThrottleCheck(name, interval) {
+    return !audioLast[name] || Date.now() - audioLast[name] >= interval;
+  }
+
+  function soundFood(x) {
+    if (!audioReady() || !audioThrottle('food', 100)) return;
+    audioVoice('sine', x, 260 * rand(0.95, 1.05), 125, 0.17, 0.14);
+    if (audioVoices.length < AUDIO_MAX_VOICES) {
+      audioVoice('noise', x, 1100, 450, 0.11, 0.09);
+    }
+  }
+
+  function soundEat(x) {
+    if (!audioReady() || !audioThrottle('eat', 140)) return;
+    const base = rand(650, 850);
+    audioVoice('triangle', x, base, base * 0.72, 0.035, 0.045);
+  }
+
+  function soundClean() {
+    if (!audioReady()) return;
+    audioVoice('noise', W / 2, 350, 900, 1.8, 0.27, { attack: 0.3, q: 0.6 });
+    audioVoice('noise', W * 0.25, 700, 300, 1.5, 0.18, { attack: 0.45, q: 1.1 });
+    audioCleanBursts = 6;
+    audioCleanClock = 0.12;
+  }
+
+  function soundHeart(x) {
+    if (!audioReady() || !audioThrottle('heart', 8000) || audioVoices.length > 3) return;
+    audioVoice('sine', x, 660, 660, 0.65, 0.018, { attack: 0.06 });
+  }
+
+  function updateAudio(dt) {
+    if (!audio || !soundEnabled || document.hidden) return;
+    updateAudioMix(dt);
+    if (audioCleanBursts > 0) {
+      audioCleanClock -= dt;
+      if (audioCleanClock <= 0) {
+        audioCleanClock = 0.2;
+        audioCleanBursts--;
+        const base = rand(240, 480);
+        audioVoice('sine', W * rand(0.15, 0.85), base, base * rand(1.4, 1.8), 0.12, 0.085);
+      }
+    }
+  }
+
+  function saveSoundChoice() {
+    soundChanged = true;
+    writeJsonLocal(SOUND_KEY, soundEnabled);
+    dbPutKey(SOUND_KEY, soundEnabled);
+  }
+
+  soundButton.addEventListener('click', function (e) {
+    e.stopPropagation();
+    soundEnabled = !soundEnabled;
+    saveSoundChoice();
+    renderSoundButton();
+    if (soundEnabled) {
+      unlockAudio();
+      resumeAudio();
+    } else {
+      silenceAudio(false);
+    }
+  });
+
+  function soundInteraction(e) {
+    if (!soundEnabled) return;
+    // The speaker itself decides whether to turn sound on or off.
+    let el = e.target;
+    while (el) {
+      if (el === soundButton) return;
+      el = el.parentNode;
+    }
+    unlockAudio();
+  }
+  ['touchend', 'mousedown', 'click', 'keydown'].forEach(function (type) {
+    document.addEventListener(type, soundInteraction, true);
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) silenceAudio(true);
+    else if (soundEnabled && audio) resumeAudio();
+  });
+  window.addEventListener('pagehide', function () { silenceAudio(true); });
+  window.addEventListener('pageshow', function () {
+    if (soundEnabled && audio && !document.hidden) resumeAudio();
+  });
+
+  if (readJsonLocal(SOUND_KEY) === null) {
+    dbGetKey(SOUND_KEY).then(function (saved) {
+      if (!soundChanged && typeof saved === 'boolean') {
+        soundEnabled = saved;
+        writeJsonLocal(SOUND_KEY, saved);
+        renderSoundButton();
+      }
+    });
+  }
+  renderSoundButton();
 
   // ---- Lifecycle ----------------------------------------------------------
   function frame(now) {
