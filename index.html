@@ -1058,7 +1058,19 @@
         [mother.id].concat(fatherRecord ? [fatherRecord.id] : []).concat(newborn.map(function (b) { return b.id; })),
         namesList(parents) + ' had ' + newborn.length + (newborn.length === 1 ? ' baby: ' : ' babies: ') + namesList(newborn) + '.', false);
     }
-    if (newborn.length) liveBroadcastBirth(newborn);
+    if (newborn.length && syncActive()) {
+      simEmitInput({
+        type: 'birth',
+        at: at,
+        fish: newborn.map(function (f) {
+          return {
+            id: f.id, name: f.name, color: f.color, sex: f.sex,
+            trait: f.trait, trait2: f.trait2 || '',
+            birthAt: f.birthAt, motherId: f.motherId, fatherId: f.fatherId, sizeMm: f.sizeMm
+          };
+        })
+      });
+    }
     mother.pregnantAt = 0;
     mother.pregnantBy = -1;
     mother.pregnantFather = null;
@@ -3550,18 +3562,36 @@
   function dropAt(clientX, clientY) {
     if (modal.classList.contains('open')) return;
     const p = canvasPoint(clientX, clientY);
-    dropFood(p.x, p.y);
+    simEmitInput({
+      type: 'food',
+      sid: randomToken(),
+      x: simRound(screenToSimX(p.x)),
+      y: simRound(screenToSimY(p.y))
+    });
   }
 
+  let followKeepalive = null;
   function beginFollow() {
     follow.active = true;
     follow.x = press.x;
     follow.y = press.y;
-    // At night a hold gently wakes sleeping fish, like food does, costing 2 happiness.
-    fish.forEach(function (f) {
-      if (isNight() && f.state === 'sleep') wakeForFood(f);
-      else if (isNight()) f.nightAwake = Math.max(f.nightAwake, 2);
+    follow.lastSent = performance.now();
+    simEmitInput({
+      type: 'fstart',
+      pid: liveDeviceId(),
+      x: simRound(screenToSimX(press.x)),
+      y: simRound(screenToSimY(press.y))
     });
+    clearInterval(followKeepalive);
+    followKeepalive = setInterval(function () {
+      if (!follow.active) { clearInterval(followKeepalive); followKeepalive = null; return; }
+      simEmitInput({
+        type: 'fmove',
+        pid: liveDeviceId(),
+        x: simRound(screenToSimX(follow.x)),
+        y: simRound(screenToSimY(follow.y))
+      });
+    }, 1500);
   }
 
   function startPress(clientX, clientY, id, mouse) {
@@ -3594,17 +3624,32 @@
     if (follow.active) {
       follow.x = p.x;
       follow.y = p.y;
+      const now = performance.now();
+      if (!follow.lastSent || now - follow.lastSent >= 50) {
+        follow.lastSent = now;
+        simEmitInput({
+          type: 'fmove',
+          pid: liveDeviceId(),
+          x: simRound(screenToSimX(p.x)),
+          y: simRound(screenToSimY(p.y))
+        });
+      }
     }
   }
 
   function endPress(feed) {
     if (!press.down) return;
     clearTimeout(press.timer);
+    clearInterval(followKeepalive);
+    followKeepalive = null;
     const wasFollow = follow.active;
     const moved = press.moved;
     const cx = press.cx, cy = press.cy;
     press.down = false;
     follow.active = false;
+    if (wasFollow) {
+      simEmitInput({ type: 'fend', pid: liveDeviceId() });
+    }
     if (feed && !wasFollow && !moved) dropAt(cx, cy);
   }
 
@@ -4211,7 +4256,23 @@
     renamedSinceStart = true;
     save();
     markSyncDirty();
-    liveBroadcastSettings();
+    if (syncActive()) {
+      simEmitInput({
+        type: 'settings',
+        at: editAt,
+        fish: fish.map(function (f) {
+          return {
+            id: f.id, name: f.name, color: f.color, sex: f.sex,
+            trait: f.trait, trait2: f.trait2 || '',
+            birthAt: f.birthAt, motherId: f.motherId, fatherId: f.fatherId, sizeMm: f.sizeMm
+          };
+        }),
+        allowBabies: allowBabies,
+        tombs: shareMeta ? shareMeta.tombs : {},
+        fishAt: shareMeta ? shareMeta.fishAt : {}
+      });
+      if (liveLeader === liveDeviceId()) liveSendSnapSoon();
+    }
     updateHUD();
     closeRename();
   });
