@@ -254,6 +254,18 @@
     }
     #tank-notice[hidden] { display: none; }
 
+    .history-section { border-top: 1px dashed #234b50; margin-top: 12px; padding-top: 8px; font-size: 12px; line-height: 1.45; min-width: 0; }
+    .history-section summary { color: #55d6e8; cursor: pointer; padding: 6px 0; min-height: 30px; box-sizing: border-box; }
+    .history-scroll { max-height: 280px; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding: 4px 2px; box-sizing: border-box; width: 100%; }
+    .family-line { padding: 2px 0; overflow-wrap: anywhere; word-wrap: break-word; color: #a9bdbd; }
+    .family-removed { color: #8faeae; }
+    .history-empty { color: #8faeae; margin: 4px 0; }
+    #journal-list { list-style: none; margin: 0; padding-left: 2px; }
+    .journal-entry { padding: 6px 0; border-bottom: 1px dotted #234b50; overflow-wrap: anywhere; word-wrap: break-word; }
+    .journal-entry time { display: block; color: #8faeae; font-size: 11px; }
+    .journal-dot { position: absolute; top: 0; right: -2px; width: 6px; height: 6px; border-radius: 50%; background: #ffe66d; pointer-events: none; }
+    .journal-dot[hidden] { display: none; }
+
     @media (orientation: landscape) {
       header {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -333,6 +345,14 @@
       </div>
       <button id="allow-babies" class="option-toggle" type="button" aria-pressed="true">[x] Allow babies</button>
       <p class="help">Friends, play, sleep, and twice-daily meals keep fish happy.<br>Clean about weekly; cleaning removes leftover food.</p>
+      <details class="history-section" id="family-section" open>
+        <summary>&gt; family</summary>
+        <div id="family-tree" class="history-scroll"></div>
+      </details>
+      <details class="history-section" id="journal-section" open>
+        <summary id="journal-summary">&gt; journal</summary>
+        <ol id="journal-list" class="history-scroll"></ol>
+      </details>
       <div class="share-section" id="share-section">
         <div class="share-head"><span class="share-title">&gt; shared tank</span><span class="share-status" id="share-status" aria-live="polite"></span></div>
         <div class="share-code" id="share-code" hidden></div>
@@ -2829,6 +2849,7 @@
     babiesDraft = allowBabies;
     updateBabiesToggle();
     renderManager();
+    renderFamily();
     modal.classList.add('open');
     // Focus the dialog itself so opening settings doesn't immediately raise the keyboard.
     const panel = document.getElementById('form');
@@ -3104,6 +3125,150 @@
     }
   });
 
+
+  function coloredFishName(record) {
+    const span = document.createElement('span');
+    span.textContent = record.name;
+    span.style.color = record.color;
+    return span;
+  }
+
+  function renderFamily() {
+    const root = document.getElementById('family-tree');
+    root.textContent = '';
+    const scroll = root.scrollTop;
+    const records = {};
+    familyArchive.forEach(function (r) {
+      const old = records[r.id];
+      if (!old || (r.removedAt || 0) >= (old.removedAt || 0)) {
+        records[r.id] = Object.assign({}, r, { removed: true });
+      }
+    });
+    fish.forEach(function (f) {
+      records[f.id] = Object.assign({}, f, { removed: false });
+      if (f.pregnantAt && f.pregnantFather && !records[f.pregnantFather.id]) {
+        records[f.pregnantFather.id] = Object.assign({}, f.pregnantFather, { removed: true });
+      }
+    });
+    function get(id) {
+      if (!records[id]) {
+        records[id] = { id: id, name: 'unknown fish', color: '#8faeae', removed: true, unknown: true, birthAt: 0 };
+      }
+      return records[id];
+    }
+    const children = {};
+    Object.keys(records).forEach(function (key) {
+      const r = records[key];
+      if (validFishId(r.motherId)) {
+        const mother = get(r.motherId);
+        const parent = mother.id;
+        if (!children[parent]) children[parent] = [];
+        children[parent].push(r);
+        if (validFishId(r.fatherId)) get(r.fatherId);
+      } else if (validFishId(r.fatherId)) {
+        const parent = get(r.fatherId).id;
+        if (!children[parent]) children[parent] = [];
+        children[parent].push(r);
+      }
+    });
+
+    function line() {
+      const el = document.createElement('div');
+      el.className = 'family-line';
+      root.appendChild(el);
+      return el;
+    }
+    function addText(el, value) { el.appendChild(document.createTextNode(value)); }
+    function addFish(el, r, details) {
+      el.appendChild(coloredFishName(r));
+      if (r.removed) {
+        const gone = document.createElement('span');
+        gone.className = 'family-removed';
+        gone.textContent = ' [removed]';
+        el.appendChild(gone);
+      }
+      if (details) {
+        addText(el, ' · ' + (r.unknown ? '' : ageText(r) + ' · ' + (r.trait || '')));
+      }
+    }
+
+    const shown = {};
+    const renderedChildren = {};
+    function branch(r, depth) {
+      // A mother owns the birth record, so each litter is displayed only once.
+      if (shown[r.id]) return;
+      shown[r.id] = true;
+      const list = (children[r.id] || []).slice().sort(function (a, b) {
+        return a.birthAt - b.birthAt || a.id - b.id;
+      });
+      const litters = [];
+      list.forEach(function (child) {
+        if (renderedChildren[child.id]) return;
+        renderedChildren[child.id] = true;
+        let litter = litters.filter(function (l) {
+          return l.birthAt === child.birthAt && l.fatherId === child.fatherId && l.motherId === child.motherId;
+        })[0];
+        if (!litter) {
+          litter = { birthAt: child.birthAt, fatherId: child.fatherId, motherId: child.motherId, children: [] };
+          litters.push(litter);
+        }
+        litter.children.push(child);
+      });
+      litters.forEach(function (litter, index) {
+        const header = line();
+        header.style.paddingLeft = Math.min(depth, 3) * 6 + 'px';
+        addText(header, '|-- litter ' + (index + 1));
+        if (validFishId(litter.fatherId)) {
+          addText(header, ' · father ');
+          addFish(header, get(litter.fatherId), false);
+        }
+        litter.children.forEach(function (child, j) {
+          const el = line();
+          el.style.paddingLeft = (Math.min(depth, 3) + 1) * 8 + 'px';
+          addText(el, j === litter.children.length - 1 ? '\\-- ' : '|-- ');
+          addFish(el, child, true);
+          if ((children[child.id] || []).length) branch(child, depth + 1);
+        });
+      });
+    }
+
+    const all = Object.keys(records).map(function (k) { return records[k]; })
+      .sort(function (a, b) { return (a.birthAt || 0) - (b.birthAt || 0) || a.id - b.id; });
+    function rootLine(r) {
+      const el = line();
+      addText(el, '+ ');
+      addFish(el, r, false);
+      addText(el, ' · ' + (r.sex || '') + (r.birthAt ? ' · ' + ageText(r) : '') + (r.trait ? ' · ' + r.trait : ''));
+      shown[r.id] = false;
+      delete shown[r.id];
+      branch(r, 0);
+    }
+    // Show mothers with litters first, including removed mothers, then other fish.
+    all.forEach(function (r) {
+      if ((children[r.id] || []).length && validFishId(r.motherId) && records[r.motherId] &&
+          (children[r.motherId] || []).some(function (c) { return c.id === r.id; })) return;
+      if ((children[r.id] || []).length) rootLine(r);
+    });
+    all.forEach(function (r) {
+      if (!shown[r.id] && !renderedChildren[r.id] && (!r.removed || (children[r.id] || []).length)) {
+        const father = fish.some(function (c) { return c.fatherId === r.id; });
+        const el = line();
+        addText(el, '+ ');
+        addFish(el, r, false);
+        addText(el, ' · ' + (r.sex || '') + (r.birthAt ? ' · ' + ageText(r) : '') +
+          (r.trait ? ' · ' + r.trait : '') + (!father && !validFishId(r.motherId) ? ' · founder' : ''));
+        shown[r.id] = true;
+        branch(r, 0);
+      }
+    });
+    if (!Object.keys(children).length) {
+      const p = document.createElement('p');
+      p.className = 'history-empty';
+      p.textContent = 'No litters yet. Babies born in this tank will appear under their parents.';
+      root.appendChild(p);
+    }
+    root.scrollTop = scroll;
+  }
 
   // ---- Shared tank sync ---------------------------------------------------
   // Offline-first: the local save stays the source of truth for drawing.
@@ -3979,6 +4144,7 @@
 
   function refreshSettingsFish() {
     if (!modal.classList.contains('open')) return;
+    renderFamily();
     drafts = fish.map(settingsDraft);
     babiesDraft = allowBabies;
     updateBabiesToggle();
