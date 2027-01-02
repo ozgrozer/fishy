@@ -259,8 +259,6 @@
         <span id="fish-count"></span>
       </div>
       <button id="allow-babies" class="option-toggle" type="button" aria-pressed="true">[x] Allow babies</button>
-      <button id="show-sky" class="option-toggle" type="button" aria-pressed="false">[ ] Show sky &amp; weather</button>
-      <button id="real-weather" class="option-toggle" type="button" aria-pressed="false" hidden>[ ] Use real weather</button>
       <p class="help">Friends, play, sleep, and twice-daily meals keep fish happy.<br>Clean about weekly; cleaning removes leftover food.</p>
       <div class="share-section" id="share-section">
         <div class="share-head"><span class="share-title">&gt; shared tank</span><span class="share-status" id="share-status" aria-live="polite"></span></div>
@@ -639,101 +637,25 @@
   const PALETTE_NAMES = ['Orange', 'Pink', 'Yellow', 'Cyan', 'Lime', 'Purple', 'Red', 'White'];
   const MAX_FISH = 12;
   let babiesDraft = true;
-  let weatherDraft = false;
-  let skyDraft = false;
-  let showSky = false;
-  function updateWeatherToggle() {
-    const button = document.getElementById('real-weather');
-    button.setAttribute('aria-pressed', weatherDraft ? 'true' : 'false');
-    button.textContent = (weatherDraft ? '[x] ' : '[ ] ') + 'Use real weather';
-    button.hidden = !skyDraft;
-    const sky = document.getElementById('show-sky');
-    sky.setAttribute('aria-pressed', skyDraft ? 'true' : 'false');
-    sky.textContent = (skyDraft ? '[x] ' : '[ ] ') + 'Show sky & weather';
-  }
   function updateBabiesToggle() {
     const button = document.getElementById('allow-babies');
     button.setAttribute('aria-pressed', babiesDraft ? 'true' : 'false');
     button.textContent = (babiesDraft ? '[x] ' : '[ ] ') + 'Allow babies';
   }
   let allowBabies = true;
-  let useRealWeather = false;
-  let realWeather = null; // { code: number, time: number }
-  let weatherBusy = false;
-
-  function dayNumber(d) {
-    return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
-  }
-  function hash01(n) {
-    const x = Math.sin(n * 12.9898) * 43758.5453;
-    return x - Math.floor(x);
-  }
-  // Offline weather is fixed for each local calendar day and follows the season.
-  function simulatedWeather(d) {
-    const month = d.getMonth();
-    const roll = hash01(dayNumber(d) + 17);
-    let rainChance = 0.16, cloudChance = 0.28, stormChance = 0.03;
-    if (month === 11 || month <= 1) { rainChance = 0.34; cloudChance = 0.36; stormChance = 0.06; }
-    else if (month >= 2 && month <= 4) { rainChance = 0.28; cloudChance = 0.30; stormChance = 0.05; }
-    else if (month >= 5 && month <= 7) { rainChance = 0.08; cloudChance = 0.16; stormChance = 0.04; }
-    else { rainChance = 0.22; cloudChance = 0.30; stormChance = 0.05; }
-    if (roll < stormChance) return 'storm';
-    if (roll < stormChance + rainChance) return 'rain';
-    if (roll < stormChance + rainChance + cloudChance) return 'cloudy';
-    return 'sunny';
-  }
-  function weatherFromCode(code) {
-    if (code >= 95) return 'storm';
-    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return 'rain';
-    if (code === 2 || code === 3 || code === 45 || code === 48 || (code >= 71 && code <= 77) || code === 85 || code === 86) return 'cloudy';
-    return 'sunny';
-  }
-  function currentWeather() {
-    if (showSky && useRealWeather && realWeather && Date.now() - realWeather.time < 3 * 3600000 && navigator.onLine !== false) {
-      return weatherFromCode(realWeather.code);
-    }
-    return simulatedWeather(new Date());
+  // Older saves and the other phone may still contain settings for removed features.
+  function dropRemovedSettings(data) {
+    if (!data || typeof data !== 'object') return false;
+    let changed = false;
+    ['showSky', 'useRealWeather', 'realWeather'].forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(data, key)) {
+        delete data[key];
+        changed = true;
+      }
+    });
+    return changed;
   }
 
-  // Mean synodic month. Reference new moon: 2000-01-06 18:14 UTC.
-  function moonPhase(date) {
-    const synodic = 29.530588853;
-    const days = (date.getTime() - Date.UTC(2000, 0, 6, 18, 14)) / 86400000;
-    let phase = (days / synodic) % 1;
-    if (phase < 0) phase += 1;
-    return phase;
-  }
-  function moonGlyph(phase) {
-    if (phase < 0.03 || phase >= 0.97) return '.';
-    if (phase < 0.22) return ')';
-    if (phase < 0.28) return 'D';
-    if (phase < 0.47) return 'D';
-    if (phase < 0.53) return 'O';
-    if (phase < 0.72) return 'C';
-    if (phase < 0.78) return 'C';
-    return '(';
-  }
-
-  function requestRealWeather() {
-    if (!showSky || !useRealWeather || weatherBusy || !navigator.geolocation) return;
-    if (navigator.onLine === false) return;
-    if (realWeather && Date.now() - realWeather.time < 3600000) return;
-    weatherBusy = true;
-    navigator.geolocation.getCurrentPosition(function (pos) {
-      if (!showSky || !useRealWeather) { weatherBusy = false; return; }
-      const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.coords.latitude.toFixed(3)
-        + '&longitude=' + pos.coords.longitude.toFixed(3) + '&current=weather_code';
-      fetch(url).then(function (res) { return res.json(); }).then(function (data) {
-        const code = data && data.current && typeof data.current.weather_code === 'number'
-          ? data.current.weather_code : null;
-        if (code !== null) {
-          realWeather = { code: code, time: Date.now() };
-          save();
-        }
-        weatherBusy = false;
-      }).catch(function () { weatherBusy = false; });
-    }, function () { weatherBusy = false; }, { maximumAge: 3600000, timeout: 12000 });
-  }
   let babyNoticeUntil = 0;
 
   // Guppies (Poecilia reticulata) are livebearers. Females can store sperm and
@@ -889,11 +811,6 @@
       lastStats = Math.min(data.savedAt, Date.now());
     }
     allowBabies = data.allowBabies !== false;
-    showSky = data.showSky === true;
-    useRealWeather = data.useRealWeather === true;
-    if (data.realWeather && typeof data.realWeather.code === 'number' && typeof data.realWeather.time === 'number') {
-      realWeather = { code: data.realWeather.code, time: data.realWeather.time };
-    }
     babyNoticeUntil = typeof data.babyNoticeUntil === 'number' && isFinite(data.babyNoticeUntil)
       ? data.babyNoticeUntil : 0;
     const hasWater = typeof data.water === 'number' && isFinite(data.water);
@@ -902,6 +819,7 @@
     waterFrom = hasWater ? 0 : Date.now();
     foods = [];
     resumeFood = true;
+    dropRemovedSettings(data);
     if (hasWater && Array.isArray(data.leftovers)) {
       const now = Date.now();
       data.leftovers.slice(-CONFIG.maxFood).forEach(function (saved, i) {
@@ -986,9 +904,6 @@
       savedAt: Date.now(),
       water: water,
       allowBabies: allowBabies,
-      showSky: showSky,
-      useRealWeather: useRealWeather,
-      realWeather: realWeather,
       babyNoticeUntil: babyNoticeUntil,
       leftovers: foods.map(function (p) {
         return {
@@ -2152,80 +2067,6 @@
   let cleaningTime = 0;
   const CLEANING_DURATION = 2.4;
 
-  function skyY() { return S * 1.55; }
-
-  function drawSky() {
-    const d = new Date();
-    const minutes = d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
-    const weather = currentWeather();
-    const night = minutes < 6 * 60 || minutes >= 20 * 60;
-    const y = skyY();
-    const left = S * 2.2, right = W - S * 2.2;
-    // Water line under the sky.
-    ctx.globalAlpha = 0.55;
-    for (let x = left; x < right; x += S * 1.1) {
-      text('~', x, S * 2.35, '#2f7f8c', Math.max(10, Math.round(S * 0.55)));
-    }
-    ctx.globalAlpha = 1;
-
-    if (!night) {
-      const t = clamp((minutes - 6 * 60) / (14 * 60), 0, 1);
-      const x = left + (right - left) * t;
-      const arc = Math.sin(t * Math.PI);
-      const sy = y + S * 0.35 - arc * S * 0.45;
-      if (weather === 'sunny') {
-        text('\\ | /', x, sy - S * 0.55, '#f6d56b', Math.max(9, Math.round(S * 0.45)));
-        text('-- O --', x, sy, '#ffe08a', Math.max(11, Math.round(S * 0.7)));
-        text('/ | \\', x, sy + S * 0.5, '#f6d56b', Math.max(9, Math.round(S * 0.45)));
-      } else {
-        text(weather === 'cloudy' ? '.-.' : '.-.', x, sy - S * 0.15, '#d5dde6', Math.max(11, Math.round(S * 0.65)));
-        text(weather === 'sunny' ? 'O' : '(   )', x, sy + S * 0.35, weather === 'storm' ? '#9aa7b5' : '#c5d0da', Math.max(11, Math.round(S * 0.7)));
-      }
-      if (weather === 'cloudy' || weather === 'rain' || weather === 'storm') {
-        text('.--.', W * 0.28, y, '#b7c3ce', Math.max(10, Math.round(S * 0.6)));
-        text('(    )', W * 0.28, y + S * 0.45, '#9eacb8', Math.max(10, Math.round(S * 0.6)));
-        text('.--.', W * 0.72, y + S * 0.1, '#b7c3ce', Math.max(10, Math.round(S * 0.6)));
-      }
-    } else {
-      const phase = moonPhase(d);
-      text(moonGlyph(phase), W * 0.78, y, '#e6e2c8', Math.max(12, Math.round(S * 0.85)));
-      const stars = [0.12, 0.22, 0.34, 0.46, 0.58, 0.68];
-      stars.forEach(function (p, i) {
-        const twinkle = Math.sin(elapsed * 1.4 + i) > -0.2;
-        if (twinkle) text(i % 2 ? '.' : '*', W * p, y - (i % 3) * S * 0.18, '#d7e4ff', Math.max(9, Math.round(S * 0.5)));
-      });
-    }
-
-    if (weather === 'rain' || weather === 'storm') {
-      const drops = weather === 'storm' ? 16 : 10;
-      for (let i = 0; i < drops; i++) {
-        const fall = (elapsed * (weather === 'storm' ? 90 : 62) + i * 37) % Math.max(20, S * 3.2);
-        const x = left + ((i * 0.173 + 0.05) % 1) * (right - left);
-        const dy = S * 0.7 + fall;
-        if (dy < S * 2.3) text(weather === 'storm' ? '/' : "'", x, dy, '#b7e7ff', Math.max(11, Math.round(S * 0.75)));
-        else text('~', x, S * 2.35, '#9ad7ef', Math.max(9, Math.round(S * 0.5)));
-      }
-    }
-    if (weather === 'storm') {
-      const flash = (elapsed % 7.5) < 0.12 || ((elapsed + 2.4) % 11) < 0.08;
-      if (flash) {
-        ctx.fillStyle = 'rgba(220, 230, 255, 0.22)';
-        ctx.fillRect(0, 0, W, waterBottom());
-        text('\\/', W * 0.5, y + S * 0.2, '#f4f7ff', Math.max(12, Math.round(S * 0.8)));
-      }
-    }
-    // Sunny morning rays slant into the water while the lights are on.
-    if (weather === 'sunny' && minutes >= 7 * 60 && minutes < 11 * 60 && lightLevel() > 0.4) {
-      ctx.globalAlpha = 0.28 * lightLevel();
-      for (let i = 0; i < 4; i++) {
-        const x = W * (0.22 + i * 0.16);
-        text('/', x, S * 3.3 + i * S * 0.15, '#ffe9a3', Math.max(12, Math.round(S * 0.9)));
-        text('/', x + S * 0.7, S * 4.6, '#ffe9a3', Math.max(12, Math.round(S * 0.8)));
-      }
-      ctx.globalAlpha = 1;
-    }
-  }
-
   function drawWater() {
     const murk = clamp((100 - water) / 100, 0, 1);
     if (murk <= 0.01) return;
@@ -2277,7 +2118,6 @@
     ctx.rect(S * 0.8, S * 0.8, Math.max(0, W - S * 1.6), Math.max(0, H - S * 1.6));
     ctx.clip();
 
-    if (showSky) drawSky();
     drawWater();
     // Nothing in the water should overlap the HUD along the bottom.
     ctx.beginPath();
@@ -2652,9 +2492,6 @@
       return { fish: f, name: f.name, color: f.color, sex: f.sex };
     });
     babiesDraft = allowBabies;
-    skyDraft = showSky;
-    weatherDraft = useRealWeather;
-    updateWeatherToggle();
     updateBabiesToggle();
     renderManager();
     modal.classList.add('open');
@@ -2670,21 +2507,6 @@
     if (previousFocus && previousFocus.focus) previousFocus.focus();
     resize();
   }
-
-  document.getElementById('show-sky').addEventListener('click', function () {
-    skyDraft = !skyDraft;
-    updateWeatherToggle();
-  });
-
-  document.getElementById('real-weather').addEventListener('click', function () {
-    if (!skyDraft) return;
-    weatherDraft = !weatherDraft;
-    updateWeatherToggle();
-    // Ask for location only when the person turns real weather on.
-    if (weatherDraft && navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(function () {}, function () {}, { maximumAge: 3600000, timeout: 12000 });
-    }
-  });
 
   document.getElementById('allow-babies').addEventListener('click', function () {
     babiesDraft = !babiesDraft;
@@ -2802,10 +2624,7 @@
       if (f.sex !== 'female') { f.pregnantAt = 0; f.pregnantBy = -1; }
     });
     allowBabies = babiesDraft;
-    showSky = skyDraft;
-    useRealWeather = weatherDraft;
     if (syncActive() && shareMeta && beforeBabies !== allowBabies) shareMeta.settingsAt = editAt;
-    if (useRealWeather) requestRealWeather();
     changedSinceStart = true;
     renamedSinceStart = true;
     save();
@@ -3080,6 +2899,7 @@
   // old saves whose fish were stored without ids.
   function prepareSnapshot(snap) {
     const copy = JSON.parse(JSON.stringify(snap));
+    dropRemovedSettings(copy);
     const used = {};
     copy.fish = (copy.fish || []).filter(function (f) { return f && typeof f === 'object'; }).slice(0, MAX_FISH);
     copy.fish.forEach(function (f, i) {
@@ -3139,6 +2959,7 @@
     }
 
     const merged = JSON.parse(JSON.stringify(newer));
+    dropRemovedSettings(merged);
     const meta = newShareMeta();
 
     // Event log: union by id.
@@ -3200,11 +3021,6 @@
     else if (lm.settingsAt > rm.settingsAt) merged.allowBabies = L.allowBabies !== false;
     else merged.allowBabies = newer.allowBabies !== false;
     meta.settingsAt = Math.max(lm.settingsAt, rm.settingsAt);
-
-    // Display preferences belong to this phone.
-    merged.showSky = L.showSky === true;
-    merged.useRealWeather = L.useRealWeather === true;
-    if (L.realWeather) merged.realWeather = L.realWeather;
 
     // Stats come from the most recently saved snapshot (already decayed to its
     // savedAt). Replay feeding and cleaning from the other phone that it missed.
@@ -3362,11 +3178,7 @@
 
   // Adopt a snapshot (from the server or a backup) as the local tank.
   function adoptSnapshot(snap) {
-    const keepSky = showSky, keepWeather = useRealWeather, keepReal = realWeather;
     applySave(snap);
-    showSky = keepSky;
-    useRealWeather = keepWeather;
-    realWeather = keepReal;
     shareMeta = readShareMeta(snap);
     advanceStats();
     updateHUD();
@@ -3647,6 +3459,10 @@
       syncServer = localServer && localServer.url ? localServer : (dbValues[1] && dbValues[1].url ? dbValues[1] : null);
       backupInfo = localBackup && validSave(localBackup.state) ? localBackup
         : (dbValues[2] && validSave(dbValues[2].state) ? dbValues[2] : null);
+      if (backupInfo && dropRemovedSettings(backupInfo.state)) {
+        writeJsonLocal(BACKUP_KEY, backupInfo);
+        dbPutKey(BACKUP_KEY, backupInfo);
+      }
       if (syncActive()) {
         shareMeta = readShareMeta(latestSnapshot);
         syncTrackIds = currentIds();
@@ -3726,8 +3542,6 @@
     advanceStats();
     updateHUD();
     startupComplete = true;
-    if (showSky && useRealWeather) requestRealWeather();
-    setInterval(function () { if (showSky && useRealWeather) requestRealWeather(); }, 3600000);
     resize();
     save();
     window.requestAnimationFrame(frame);
