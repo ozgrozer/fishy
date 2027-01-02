@@ -161,6 +161,14 @@
     #fish-count { color: #8faeae; }
     #settings-clean { border: 1px dashed #55d6e8; padding: 7px 12px; min-height: 38px; color: #55d6e8; }
     button:disabled { opacity: 0.35; cursor: default; }
+    .settings-title { font-size: 14px; font-weight: normal; margin: 12px 0 6px; color: #55d6e8; }
+    .decor-list { display: grid; gap: 5px; }
+    .decor-row { display: flex; align-items: center; gap: 6px; min-height: 36px; }
+    .decor-toggle { flex: 1; min-width: 0; text-align: left; padding: 5px 7px; border: 1px dashed #397d86; color: #8faeae; }
+    .decor-toggle[aria-pressed="true"] { color: #7ee787; border-color: #7ee787; }
+    .decor-pos { display: flex; gap: 3px; }
+    .decor-pos button { width: 32px; height: 32px; border: 1px solid #397d86; color: #8faeae; }
+    .decor-pos button[aria-pressed="true"] { color: #000; background: #55d6e8; }
     .help { color: #8faeae; font-size: 12px; line-height: 1.4; margin: 10px 0; }
     .actions { display: flex; justify-content: flex-end; gap: 10px; }
     .actions button { border: 1px dashed #55d6e8; padding: 7px 14px; min-height: 38px; }
@@ -232,6 +240,8 @@
         <button id="settings-clean" type="button">[clean tank]</button>
         <span id="fish-count"></span>
       </div>
+      <h3 class="settings-title">&gt; decorations</h3>
+      <div id="decor-list" class="decor-list"></div>
       <p class="help">Friends, play, sleep, and twice-daily meals keep fish happy.<br>Clean about weekly; cleaning removes leftover food.</p>
       <div class="actions">
         <button id="cancel" type="button">[cancel]</button>
@@ -564,6 +574,21 @@
 
   const PALETTE_NAMES = ['Orange', 'Pink', 'Yellow', 'Cyan', 'Lime', 'Purple', 'Red', 'White'];
   const MAX_FISH = 8;
+  const DECOR_TYPES = [
+    { id: 'castle', name: 'castle' },
+    { id: 'rocks', name: 'rocks' },
+    { id: 'chest', name: 'treasure chest' },
+    { id: 'wreck', name: 'shipwreck' },
+    { id: 'sign', name: 'sign and pebbles' }
+  ];
+  const decorations = {
+    castle: { on: false, pos: 'right' },
+    rocks: { on: false, pos: 'left' },
+    chest: { on: false, pos: 'center' },
+    wreck: { on: false, pos: 'right' },
+    sign: { on: false, pos: 'left' }
+  };
+  let decorDraft = null;
 
   function validColor(color, index) {
     return CONFIG.colors.fish.indexOf(color) !== -1 ? color : defaultColor(index);
@@ -623,6 +648,14 @@
     }
     if (typeof data.savedAt === 'number' && isFinite(data.savedAt)) {
       lastStats = Math.min(data.savedAt, Date.now());
+    }
+    if (data.decorations && typeof data.decorations === 'object') {
+      DECOR_TYPES.forEach(function (item) {
+        const saved = data.decorations[item.id];
+        if (!saved || typeof saved !== 'object') return;
+        decorations[item.id].on = saved.on === true;
+        if (['left', 'center', 'right'].indexOf(saved.pos) !== -1) decorations[item.id].pos = saved.pos;
+      });
     }
     const hasWater = typeof data.water === 'number' && isFinite(data.water);
     water = hasWater ? clamp(data.water, 0, 100) : 100;
@@ -713,6 +746,7 @@
       version: 2,
       savedAt: Date.now(),
       water: water,
+      decorations: JSON.parse(JSON.stringify(decorations)),
       leftovers: foods.map(function (p) {
         return {
           x: p.needsPosition ? p.normalizedX : W ? p.x / W : 0,
@@ -1725,6 +1759,50 @@
     text('+', r, b, c, size);
   }
 
+  function decorX(pos, width) {
+    if (pos === 'left') return Math.max(S * 2 + width / 2, W * 0.18);
+    if (pos === 'right') return Math.min(W - S * 2 - width / 2, W * 0.82);
+    return W / 2;
+  }
+
+  function drawDecorations() {
+    const floor = floorY() - S * 0.1;
+    const size = Math.max(11, Math.round(S * 0.85));
+    DECOR_TYPES.forEach(function (item) {
+      const choice = decorations[item.id];
+      if (!choice.on) return;
+      const x = decorX(choice.pos, S * 6);
+      ctx.globalAlpha = 0.9;
+      if (item.id === 'castle') {
+        text(' /\\_/\\ ', x, floor - size * 2.1, '#a6a0c8', size);
+        text(' |[] []| ', x, floor - size * 1.05, '#b7b0d4', size);
+        text(' |__[]__|', x, floor, '#9b94bd', size);
+      } else if (item.id === 'rocks') {
+        text('  ___', x, floor - size * 0.85, '#8d9a9a', size);
+        text(' /   \\__', x, floor, '#778585', size);
+        text('o  .  o', x + S * 2.2, floor, '#a7b0a0', Math.round(size * 0.7));
+      } else if (item.id === 'chest') {
+        const cycle = elapsed % 24;
+        const open = cycle > 17 && cycle < 22;
+        text(open ? '  ____' : ' .----.', x, floor - size * (open ? 1.35 : 1.05), '#d6a34d', size);
+        text(open ? ' /____/' : '|======|', x, floor - size * 0.65, '#c18b3c', size);
+        text('|__<>__|', x, floor, '#b77d32', size);
+        if (open && Math.floor(elapsed * 2) % 2 === 0) {
+          text('o', x + S * 0.5, floor - size * 2.2, CONFIG.colors.blue, Math.round(size * 0.65));
+        }
+      } else if (item.id === 'wreck') {
+        text('   |\\', x, floor - size * 2.1, '#a88462', size);
+        text(' __| \\__', x, floor - size * 1.05, '#9b7656', size);
+        text('\\________/', x, floor, '#886647', size);
+      } else {
+        text('[fishy]', x, floor - size * 0.8, '#c7b58a', size);
+        text('   ||', x, floor, '#9b8966', size);
+        text('. o .', x + S * 2.4, floor, '#a6aa91', Math.round(size * 0.65));
+      }
+      ctx.globalAlpha = 1;
+    });
+  }
+
   function drawSeaweed(right) {
     const ch = right ? '}' : '{';
     const cx = right ? W - S * 3.5 : S * 3.5;
@@ -1800,6 +1878,7 @@
     ctx.beginPath();
     ctx.rect(S * 0.8, S * 0.8, Math.max(0, W - S * 1.6), Math.max(0, waterBottom() - S * 0.8));
     ctx.clip();
+    drawDecorations();
     drawSeaweed(false);
     drawSeaweed(true);
 
@@ -1939,6 +2018,45 @@
     return Array.prototype.slice.call(fishList.querySelectorAll('input'));
   }
 
+  function renderDecorations() {
+    const list = document.getElementById('decor-list');
+    list.textContent = '';
+    DECOR_TYPES.forEach(function (item) {
+      const choice = decorDraft[item.id];
+      const row = document.createElement('div');
+      row.className = 'decor-row';
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'decor-toggle';
+      toggle.textContent = (choice.on ? '[x] ' : '[ ] ') + item.name;
+      toggle.setAttribute('aria-pressed', choice.on ? 'true' : 'false');
+      toggle.setAttribute('aria-label', 'Show ' + item.name);
+      toggle.addEventListener('click', function () {
+        choice.on = !choice.on;
+        renderDecorations();
+      });
+      const positions = document.createElement('div');
+      positions.className = 'decor-pos';
+      positions.setAttribute('role', 'group');
+      positions.setAttribute('aria-label', item.name + ' position');
+      ['left', 'center', 'right'].forEach(function (pos) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = pos === 'left' ? 'L' : pos === 'center' ? 'C' : 'R';
+        button.setAttribute('aria-label', item.name + ' ' + pos);
+        button.setAttribute('aria-pressed', choice.pos === pos ? 'true' : 'false');
+        button.addEventListener('click', function () {
+          choice.pos = pos;
+          renderDecorations();
+        });
+        positions.appendChild(button);
+      });
+      row.appendChild(toggle);
+      row.appendChild(positions);
+      list.appendChild(row);
+    });
+  }
+
   function renderManager() {
     fishList.textContent = '';
     drafts.forEach(function (draft, index) {
@@ -2024,6 +2142,8 @@
     drafts = fish.map(function (f) {
       return { fish: f, name: f.name, color: f.color };
     });
+    decorDraft = JSON.parse(JSON.stringify(decorations));
+    renderDecorations();
     renderManager();
     modal.classList.add('open');
     // Focus the dialog itself so opening settings doesn't immediately raise the keyboard.
@@ -2131,6 +2251,12 @@
       f.name = cleanName(d.name, i);
       f.color = validColor(d.color, i);
     });
+    if (decorDraft) {
+      DECOR_TYPES.forEach(function (item) {
+        decorations[item.id].on = decorDraft[item.id].on;
+        decorations[item.id].pos = decorDraft[item.id].pos;
+      });
+    }
 
     changedSinceStart = true;
     renamedSinceStart = true;
