@@ -40,7 +40,7 @@
       display: grid;
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto auto;
-      gap: 3px 12px;
+      gap: 0.25em 1em;
       padding: 0;
       font-size: 12px;
       pointer-events: none;
@@ -56,23 +56,23 @@
       position: absolute; top: 0; bottom: auto; right: 0; z-index: 2;
       pointer-events: auto;
       display: flex; align-items: center; justify-content: center;
-      width: 16px; height: 18px; color: #55d6e8;
+      width: 1.333em; height: 1.5em; color: #55d6e8;
     }
-    #clean { right: 24px; }
-    #settings svg, #clean svg { display: block; width: 16px; height: 16px; }
+    #clean { right: 2em; }
+    #settings svg, #clean svg { display: block; width: 1.333em; height: 1.333em; }
     /* Enlarge invisible tap areas outward, keeping the visible icons together. */
     #settings::after, #clean::after {
-      content: ''; position: absolute; top: -18px; height: 40px;
-      width: 40px;
+      content: ''; position: absolute; top: -1.5em; height: 3.333em;
+      width: 3.333em;
     }
-    #clean::after { right: -4px; }
-    #settings::after { left: -4px; width: 44px; }
+    #clean::after { right: -0.333em; }
+    #settings::after { left: -0.333em; width: 3.667em; }
 
     #water-line {
       order: -1;
       grid-column: 1 / -1;
       display: flex; align-items: center; min-width: 0; white-space: nowrap;
-      min-height: 18px; padding-right: 46px;
+      min-height: 1.5em; padding-right: 3.833em;
     }
     header .label { color: #55d6e8; }
     .stats {
@@ -177,7 +177,7 @@
       header {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         grid-template-rows: none;
-        gap: 3px 26px; padding: 0; font-size: 12px;
+        gap: 0.25em 2.167em; padding: 0; font-size: 12px;
       }
     }
 
@@ -187,11 +187,8 @@
       .help { margin: 6px 0; }
       h2 { margin-bottom: 6px; }
     }
-    @media (min-width: 900px) and (min-height: 600px) {
-      header { font-size: 15px; }
-    }
     @media (max-width: 340px) {
-      header { font-size: 12px; gap: 2px 6px; }
+      header { gap: 0.167em 0.5em; }
     }
   </style>
 </head>
@@ -1057,7 +1054,9 @@
     for (let i = 0; i < sections.length; i++) {
       const section = sections[i];
       const sr = section.getBoundingClientRect();
-      const right = sr.right - (parseFloat(section.style.paddingRight) || 0);
+      const right = section.id === 'water-line'
+        ? document.getElementById('clean').getBoundingClientRect().left
+        : sr.right;
       for (let j = 0; j < section.children.length; j++) {
         const r = section.children[j].getBoundingClientRect();
         if (r.left < sr.left - 0.5 || r.right > right + 0.5) return false;
@@ -1067,42 +1066,68 @@
         }
       }
     }
-    return hud.getBoundingClientRect().height <= H * 0.4;
+    return hud.getBoundingClientRect().height <= H * (fish.length <= 2 ? 0.25 : 0.4);
   }
 
   // Keep every fish on one line. Landscape uses two columns when they fit readably.
   function fitHUD(hud) {
-    hud.style.fontSize = '';
-    const base = parseFloat(window.getComputedStyle(hud).fontSize);
     const landscape = window.matchMedia('(orientation: landscape)').matches;
+    const shortSide = Math.min(W, H);
+    // Grow with the viewport so the HUD is readable on a TV across the room.
+    const preferred = landscape
+      ? Math.min(H * 0.03, S * 0.55)
+      : Math.min(shortSide * 0.036, S * 0.68);
+    const base = Math.max(12, Math.floor(preferred));
+    const longerBars = base >= 28 ? 10 : base >= 17 ? 8 : 6;
     hud.classList.remove('dense');
     hud.style.gridTemplateRows = 'none';
 
+    function setSize(size) {
+      hud.style.fontSize = size + 'px';
+      const waterHeight = document.getElementById('water-line').getBoundingClientRect().height + 'px';
+      document.getElementById('clean').style.height = waterHeight;
+      document.getElementById('settings').style.height = waterHeight;
+    }
+
     function attempt(cols, minimum, lengths) {
       hud.style.gridTemplateColumns = 'repeat(' + cols + ', minmax(0, 1fr))';
+      minimum = Math.min(minimum, base);
       for (let l = 0; l < lengths.length; l++) {
         barLength = lengths[l];
         updateHUD();
-        for (let size = base; size >= minimum; size -= 0.5) {
-          hud.style.fontSize = size + 'px';
-          const waterHeight = document.getElementById('water-line').getBoundingClientRect().height + 'px';
-          document.getElementById('clean').style.height = waterHeight;
-          document.getElementById('settings').style.height = waterHeight;
-          if (hudFits(hud)) return true;
+        setSize(base);
+        if (hudFits(hud)) return true;
+        setSize(minimum);
+        if (!hudFits(hud)) continue;
+        // Find the largest half-pixel font size that fits without many layout passes.
+        let low = 0;
+        let high = Math.ceil((base - minimum) / 0.5);
+        while (high - low > 1) {
+          const mid = Math.floor((low + high) / 2);
+          setSize(Math.min(base, minimum + mid * 0.5));
+          if (hudFits(hud)) low = mid;
+          else high = mid;
         }
+        setSize(minimum + low * 0.5);
+        return true;
       }
       return false;
     }
 
-    if (landscape && fish.length > 1) {
-      if (attempt(2, 9, [6, 5, 4])) return;
-      // Very narrow landscape screens: stacked rows are easier to read.
-      if (W < 600 && attempt(1, 9, [6, 5, 4])) return;
-      attempt(2, 5, [4, 3]);
-      return;
+    const cols = landscape && fish.length > 1 ? 2 : 1;
+    const normalBars = [6, 5, 4];
+    // Prefer longer bars on big screens, as long as the text stays nearly full size.
+    if (longerBars > 6) {
+      const bars = longerBars > 8 ? [longerBars, 8] : [longerBars];
+      if (attempt(cols, Math.max(12, Math.floor(base * 0.92)), bars)) return;
     }
-    if (attempt(1, 9, [6, 5, 4])) return;
-    attempt(1, 5, [4, 3]);
+    const readable = Math.max(9, base * 0.7);
+    if (attempt(cols, readable, normalBars)) return;
+    // Very narrow landscape screens: stacked rows are easier to read.
+    if (cols === 2 && W < 600 && attempt(1, readable, normalBars)) return;
+    if (attempt(cols, 5, [4, 3])) return;
+    if (cols === 2 && attempt(1, 5, [4, 3])) return;
+    attempt(cols, 2, [3]);
   }
 
   // ---- Layout -------------------------------------------------------------
