@@ -1251,6 +1251,61 @@
   function mouth(f) {
     return { x: f.x + f.dir * spriteWidth(f) * 0.46, y: drawY(f) };
   }
+  // Only one mood cue is visible in the whole tank at a time.
+  let activeMoodCue = null;
+
+  function moodCueDelay(mood) {
+    return mood === 'hungry' ? rand(40, 50) : rand(50, 80);
+  }
+
+  function updateMoodCues() {
+    if (activeMoodCue) {
+      const current = activeMoodCue;
+      if (elapsed - current.start >= 1.6 || fish.indexOf(current.fish) === -1
+          || current.fish.state === 'sleep' || moodOf(current.fish) !== current.mood) {
+        activeMoodCue = null;
+      }
+    }
+    let chosen = null;
+    fish.forEach(function (f) {
+      const mood = moodOf(f);
+      if (typeof f.nextMoodCue !== 'number') {
+        f.nextMoodCue = elapsed + moodCueDelay(mood);
+        f.moodCueFor = mood;
+        return;
+      }
+      if (f.moodCueFor !== mood) {
+        // When a fish becomes hungry, allow its slightly sooner cue,
+        // but never show another cue sooner than its minimum interval.
+        if (mood === 'hungry') {
+          const since = typeof f.lastMoodCue === 'number' ? f.lastMoodCue : elapsed;
+          const earliest = since + 40;
+          f.nextMoodCue = Math.min(f.nextMoodCue, Math.max(earliest, elapsed + moodCueDelay(mood)));
+          if (typeof f.lastMoodCue === 'number') {
+            f.nextMoodCue = Math.min(f.nextMoodCue, Math.max(earliest, since + moodCueDelay(mood)));
+          }
+        }
+        f.moodCueFor = mood;
+      }
+      if (elapsed < f.nextMoodCue) return;
+      if (f.state === 'sleep' || mood === 'content') {
+        f.nextMoodCue = elapsed + moodCueDelay(mood);
+        return;
+      }
+      if (typeof f.lastMoodCue === 'number' && elapsed - f.lastMoodCue < (mood === 'hungry' ? 40 : 50)) {
+        f.nextMoodCue = f.lastMoodCue + (mood === 'hungry' ? 40 : 50);
+        return;
+      }
+      if (!chosen || f.nextMoodCue < chosen.nextMoodCue) chosen = f;
+    });
+    if (!activeMoodCue && chosen) {
+      const mood = moodOf(chosen);
+      activeMoodCue = { fish: chosen, mood: mood, start: elapsed };
+      chosen.lastMoodCue = elapsed;
+      chosen.nextMoodCue = elapsed + moodCueDelay(mood);
+    }
+  }
+
   function moodOf(f) {
     if (f.full < 25) return 'hungry';
     if (f.happy >= 85) return 'joyful';
@@ -1907,6 +1962,7 @@
 
     fish.forEach(function (f) { updateFish(f, dt); });
     separateFish(dt);
+    updateMoodCues();
 
     bubbleClock += dt;
     if (bubbleClock > 1.3) {
@@ -2175,9 +2231,9 @@
       const labelY = y - size * 0.48 - labelSize * 0.7;
       text(f.name, labelX, labelY, color, labelSize);
 
-      if (f.state !== 'sleep' && mood !== 'content') {
-        // Stagger occasional cues so a crowded tank stays calm.
-        const cycle = (elapsed + f.phase * 2.7 + fish.indexOf(f) * 1.9) % 14;
+      if (f.state !== 'sleep' && mood !== 'content' && activeMoodCue
+          && activeMoodCue.fish === f && activeMoodCue.mood === mood) {
+        const cycle = elapsed - activeMoodCue.start;
         if (cycle < 1.6) {
           const cue = mood === 'joyful' ? '<3' : mood === 'sad' ? '...' : '?';
           const cueColor = mood === 'joyful' ? '#ff9fc8' : mood === 'sad' ? '#9aa6b2' : '#f3e6a2';
