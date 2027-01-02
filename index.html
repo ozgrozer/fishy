@@ -3923,6 +3923,8 @@
   let audioCleanClock = 0;
   let audioResumePending = false;
   let audioGurgleClock = 2;
+  const audioSway = [null, null];
+  const audioSwayCount = [0, 0];
   const AUDIO_MAX_VOICES = 6;
 
   function renderSoundButton() {
@@ -4329,6 +4331,15 @@
     audioCleanClock = 0.12;
   }
 
+  function soundSeaweed(right) {
+    if (!audioReady() || audioVoices.length >= 3) return false;
+    const light = lightLevel();
+    const murk = clamp((100 - water) / 100, 0, 1);
+    const cutoff = (700 + 300 * light) * (1 - 0.3 * murk);
+    return audioVoice('noise', right ? W * 0.88 : W * 0.12, cutoff, cutoff * 0.55, 1.65, 0.095,
+      { type: 'seaweed', filter: 'lowpass', q: 0.5, attack: 0.7, smooth: true });
+  }
+
   function soundHeart(x) {
     if (!audioReady() || !audioThrottle('heart', 8000) || audioVoices.length > 3) return;
     audioVoice('sine', x, 660, 660, 0.65, 0.018, { type: 'heart', attack: 0.06 });
@@ -4339,6 +4350,17 @@
     cleanFinishedAudioVoices();
     updateAudioMix(dt);
     audioGurgleClock -= dt;
+    const night = lightLevel() < 0.35;
+    for (let i = 0; i < 2; i++) {
+      const phase = Math.sin(elapsed * 1.25 + (i === 1 ? 1.8 : 0));
+      const previous = audioSway[i];
+      audioSway[i] = phase;
+      if (previous !== null && previous < 0 && phase >= 0) {
+        // At night, play only every other sway cycle for each side.
+        audioSwayCount[i]++;
+        if (!night || audioSwayCount[i] % 2 === 0) soundSeaweed(i === 1);
+      }
+    }
     if (audioCleanBursts > 0) {
       audioCleanClock -= dt;
       if (audioCleanClock <= 0) {
