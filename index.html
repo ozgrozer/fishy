@@ -179,21 +179,18 @@
     .share-status[data-state="synced"] { color: #7ee787; }
     .share-status[data-state="error"] { color: #ff8b8b; }
     .share-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-    .share-row button, .share-advanced > button { border: 1px dashed #55d6e8; color: #55d6e8; padding: 7px 10px; min-height: 38px; }
-    .share-row button[hidden], .share-panel[hidden], .share-advanced > button[hidden], .share-advanced-fields[hidden] { display: none; }
+    .share-row button { border: 1px dashed #55d6e8; color: #55d6e8; padding: 7px 10px; min-height: 38px; }
+    .share-row button[hidden], .share-panel[hidden] { display: none; }
     .share-code { margin-top: 8px; font-size: 26px; letter-spacing: 2px; color: #f2f0e8; text-align: center; -webkit-user-select: text; user-select: text; }
     .share-panel { margin-top: 8px; border: 1px solid #234b50; padding: 8px; }
     .share-panel p { margin: 0 0 8px; line-height: 1.4; color: #f2f0e8; }
-    .share-panel input, .share-advanced-fields input {
+    .share-panel input {
       display: block; width: 100%; background: #000; color: inherit; border: 1px solid #397d86;
       border-radius: 0; padding: 6px 8px; font-size: 16px; margin-top: 6px;
       -webkit-user-select: text; user-select: text; touch-action: manipulation;
     }
     .share-message { color: #8faeae; margin: 8px 0 0; line-height: 1.4; min-height: 1.2em; }
     .share-message:empty { display: none; }
-    .share-advanced { margin-top: 8px; }
-    .share-advanced > button { border-color: #397d86; color: #8faeae; font-size: 12px; }
-    .share-advanced-fields label { display: block; margin-top: 6px; color: #8faeae; }
 
     @media (orientation: landscape) {
       header {
@@ -287,17 +284,6 @@
           </div>
         </div>
         <p class="share-message" id="share-message"></p>
-        <div class="share-advanced">
-          <button id="share-advanced-toggle" type="button" aria-expanded="false">[advanced: sync server]</button>
-          <div class="share-advanced-fields" id="share-advanced-fields" hidden>
-            <label>Supabase URL<input id="share-server-url" type="url" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="https://your-project.supabase.co"></label>
-            <label>Supabase anon key<input id="share-server-key" type="text" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="anon or publishable key"></label>
-            <div class="share-row">
-              <button id="share-server-save" type="button">[use this server]</button>
-              <button id="share-server-reset" type="button">[use default server]</button>
-            </div>
-          </div>
-        </div>
       </div>
       <div class="actions">
         <button id="cancel" type="button">[cancel]</button>
@@ -2666,7 +2652,6 @@
   const SYNC_DEFAULT_URL = 'https://enetdbuqphspoxshjjia.supabase.co';
   const SYNC_DEFAULT_KEY = 'sb_publishable_LunC7osHmR80DEx7lGXOdQ_tAx5e1M-';
   const SYNC_INFO_KEY = 'fishy.sync.v1';
-  const SYNC_SERVER_KEY = 'fishy.sync.server.v1';
   const BACKUP_KEY = 'fishy.backup.v1';
   const SYNC_PUSH_DELAY = 3000;
   const SYNC_PULL_INTERVAL = 45000;
@@ -2675,7 +2660,6 @@
 
   let syncInfo = null; // { code, version, dirty, syncedAt }
   let shareMeta = null; // { events, tombs, fishAt, born, settingsAt }
-  let syncServer = null; // { url, key } custom server, or null for default
   let backupInfo = null; // { savedAt, fromCode }
   let syncStatus = 'off';
   let syncBusy = false;
@@ -2777,18 +2761,12 @@
     dbPutKey(SYNC_INFO_KEY, syncInfo);
   }
 
-  function currentServer() {
-    if (syncServer && syncServer.url && syncServer.key) return syncServer;
-    return { url: SYNC_DEFAULT_URL, key: SYNC_DEFAULT_KEY };
-  }
-
   function syncRpc(name, body) {
-    const server = currentServer();
     if (typeof fetch !== 'function') return Promise.reject(new Error('fetch unavailable'));
     if (navigator.onLine === false) return Promise.reject(new Error('offline'));
-    return fetch(server.url.replace(/\/+$/, '') + '/rest/v1/rpc/' + name, {
+    return fetch(SYNC_DEFAULT_URL + '/rest/v1/rpc/' + name, {
       method: 'POST',
-      headers: { 'apikey': server.key, 'Content-Type': 'application/json' },
+      headers: { 'apikey': SYNC_DEFAULT_KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     }).then(function (res) {
       return res.text().then(function (text) {
@@ -3387,29 +3365,6 @@
     }
   }
 
-  function saveCustomServer(useDefault) {
-    if (useDefault) {
-      syncServer = null;
-    } else {
-      const url = document.getElementById('share-server-url').value.trim();
-      const key = document.getElementById('share-server-key').value.trim();
-      if (!/^https:\/\/[^\s]+$/.test(url) || !key) {
-        shareMessage('Enter an https:// Supabase URL and its anon key.');
-        return;
-      }
-      syncServer = { url: url.replace(/\/+$/, ''), key: key };
-    }
-    writeJsonLocal(SYNC_SERVER_KEY, syncServer);
-    dbPutKey(SYNC_SERVER_KEY, syncServer);
-    shareMessage(syncServer ? 'Using your own sync server.' : 'Using the default sync server.');
-    if (syncActive()) syncNow('server');
-  }
-
-  function fillServerFields() {
-    document.getElementById('share-server-url').value = syncServer ? syncServer.url : '';
-    document.getElementById('share-server-key').value = syncServer ? syncServer.key : '';
-  }
-
   function bindShareUi() {
     document.getElementById('share-start').addEventListener('click', shareThisTank);
     document.getElementById('share-join').addEventListener('click', startJoin);
@@ -3430,14 +3385,6 @@
       pendingJoin = null;
       document.getElementById('share-confirm-panel').hidden = true;
     });
-    document.getElementById('share-advanced-toggle').addEventListener('click', function () {
-      const fields = document.getElementById('share-advanced-fields');
-      fields.hidden = !fields.hidden;
-      this.setAttribute('aria-expanded', fields.hidden ? 'false' : 'true');
-      fillServerFields();
-    });
-    document.getElementById('share-server-save').addEventListener('click', function () { saveCustomServer(false); });
-    document.getElementById('share-server-reset').addEventListener('click', function () { saveCustomServer(true); fillServerFields(); });
     // Keep taps inside the section from reaching the tank or closing dialogs.
     document.getElementById('share-section').addEventListener('click', function (e) { e.stopPropagation(); });
   }
@@ -3446,19 +3393,20 @@
   // simply means sharing is off, so older saves are untouched.
   function initSync() {
     const localInfo = readJsonLocal(SYNC_INFO_KEY);
-    const localServer = readJsonLocal(SYNC_SERVER_KEY);
     const localBackup = readJsonLocal(BACKUP_KEY);
     return Promise.all([
-      dbGetKey(SYNC_INFO_KEY), dbGetKey(SYNC_SERVER_KEY), dbGetKey(BACKUP_KEY)
+      dbGetKey(SYNC_INFO_KEY), dbGetKey(BACKUP_KEY)
     ]).then(function (dbValues) {
       syncInfo = validSyncInfo(localInfo) ? localInfo : (validSyncInfo(dbValues[0]) ? dbValues[0] : null);
       if (syncInfo) {
         syncInfo.version = Number(syncInfo.version) || 0;
         syncInfo.dirty = !!syncInfo.dirty;
       }
-      syncServer = localServer && localServer.url ? localServer : (dbValues[1] && dbValues[1].url ? dbValues[1] : null);
+      // Forget the retired custom server setting, which may contain a key.
+      writeJsonLocal('fishy.sync.server.v1', null);
+      dbPutKey('fishy.sync.server.v1', null);
       backupInfo = localBackup && validSave(localBackup.state) ? localBackup
-        : (dbValues[2] && validSave(dbValues[2].state) ? dbValues[2] : null);
+        : (dbValues[1] && validSave(dbValues[1].state) ? dbValues[1] : null);
       if (backupInfo && dropRemovedSettings(backupInfo.state)) {
         writeJsonLocal(BACKUP_KEY, backupInfo);
         dbPutKey(BACKUP_KEY, backupInfo);
