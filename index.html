@@ -2799,6 +2799,7 @@
         if (!res.ok) {
           const err = new Error('server ' + res.status);
           err.status = res.status;
+          err.code = data && typeof data === 'object' ? (data.message || data.code || '') : '';
           throw err;
         }
         return data;
@@ -3364,10 +3365,14 @@
       syncTrackBabies = babyNoticeUntil;
       shareMessage('Share this code with the other phone.');
       setSyncStatus('synced');
-    }, function () {
+    }, function (err) {
       shareMeta = null;
       save();
-      shareMessage(navigator.onLine === false ? 'You are offline. Connect to the internet to share.' : 'Could not share right now. Please try again.');
+      if (err && (err.status === 429 || err.code === 'rate_limited')) {
+        shareMessage('Too many tanks created right now, try again later');
+      } else {
+        shareMessage(navigator.onLine === false ? 'You are offline. Connect to the internet to share.' : 'Could not share right now. Please try again.');
+      }
       renderShareSection();
     });
   }
