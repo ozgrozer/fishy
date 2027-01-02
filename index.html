@@ -4573,7 +4573,31 @@
   // Adopt a snapshot (from the server or a backup) as the local tank.
   function adoptSnapshot(snap) {
     const before = new Set(journal.map(function (e) { return e.id; }));
+    const poses = {};
+    fish.forEach(function (f) {
+      poses[f.id] = {
+        x: f.x, y: f.y, vx: f.vx, vy: f.vy, tx: f.tx, ty: f.ty,
+        dir: f.dir, turn: f.turn, state: f.state, timer: f.timer,
+        asleep: f.asleep, phase: f.phase
+      };
+    });
+    const keptFood = foods.map(function (p) {
+      return { sid: p.sid, x: p.x, y: p.y, bornAt: p.bornAt };
+    });
     applySave(snap);
+    fish.forEach(function (f) {
+      const pose = poses[f.id];
+      if (!pose || !W) return;
+      f.x = pose.x; f.y = pose.y; f.vx = pose.vx; f.vy = pose.vy;
+      f.tx = pose.tx; f.ty = pose.ty; f.dir = pose.dir; f.turn = pose.turn;
+      f.state = pose.state; f.timer = pose.timer; f.asleep = pose.asleep; f.phase = pose.phase;
+    });
+    foods.forEach(function (p) {
+      const match = keptFood.filter(function (old) {
+        return Math.abs(old.bornAt - p.bornAt) < 1500 && (!old.sid || !p.sid || old.sid === p.sid);
+      })[0];
+      if (match && match.sid) p.sid = match.sid;
+    });
     if (startupComplete && syncActive()) {
       const recentCutoff = Date.now() - 14 * DAY_MS;
       markJournalUnread(journal.filter(function (e) {
