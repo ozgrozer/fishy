@@ -2525,7 +2525,67 @@
     panel.scrollTop = 0;
   }
 
+  // iOS shrinks and shifts the visual viewport when the keyboard opens.
+  // Fit the dialog to the visible area and scroll only the settings panel.
+  let settingsViewportTimer = null;
+  function settingsInput() {
+    const el = document.activeElement;
+    return el && el.tagName === 'INPUT' && modal.contains(el) ? el : null;
+  }
+
+  function updateSettingsViewport(reveal) {
+    const input = settingsInput();
+    const vv = window.visualViewport;
+    if (!modal.classList.contains('open') || !input) {
+      modal.style.top = '';
+      modal.style.bottom = '';
+      modal.style.height = '';
+      return;
+    }
+    if (vv && vv.scale <= 1.01) {
+      modal.style.top = Math.max(0, Math.round(vv.offsetTop)) + 'px';
+      modal.style.bottom = 'auto';
+      modal.style.height = Math.round(vv.height) + 'px';
+    }
+    if (reveal) {
+      const panel = document.getElementById('form');
+      const outer = panel.getBoundingClientRect();
+      const inner = input.getBoundingClientRect();
+      if (inner.top < outer.top + 8) {
+        panel.scrollTop -= Math.ceil(outer.top + 8 - inner.top);
+      } else if (inner.bottom > outer.bottom - 8) {
+        panel.scrollTop += Math.ceil(inner.bottom - (outer.bottom - 8));
+      }
+    }
+  }
+
+  function scheduleSettingsViewport(reveal) {
+    clearTimeout(settingsViewportTimer);
+    settingsViewportTimer = setTimeout(function () {
+      updateSettingsViewport(reveal);
+    }, 60);
+  }
+
+  modal.addEventListener('focusin', function (e) {
+    if (e.target && e.target.tagName === 'INPUT') scheduleSettingsViewport(true);
+  });
+  modal.addEventListener('focusout', function () {
+    scheduleSettingsViewport(false);
+  });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', function () {
+      if (modal.classList.contains('open')) scheduleSettingsViewport(true);
+    });
+    window.visualViewport.addEventListener('scroll', function () {
+      if (modal.classList.contains('open') && settingsInput()) scheduleSettingsViewport(false);
+    });
+  }
+
   function closeRename() {
+    clearTimeout(settingsViewportTimer);
+    modal.style.top = '';
+    modal.style.bottom = '';
+    modal.style.height = '';
     modal.classList.remove('open');
     managerInputs().forEach(function (input) { input.blur(); });
     drafts = [];
