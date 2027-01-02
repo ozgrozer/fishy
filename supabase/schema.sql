@@ -11,6 +11,7 @@ create table if not exists public.tanks (
   updated_at timestamptz default now(),
   created_at timestamptz default now(),
   owner_token_hash text,
+  last_seen_at timestamptz default now(),
   constraint tanks_code_format check (code ~ '^FISH-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}$'),
   constraint tanks_state_object check (jsonb_typeof(state) = 'object'),
   constraint tanks_state_size check (octet_length(state::text) <= 204800)
@@ -96,6 +97,8 @@ declare
   r record;
 begin
   if c is null then return null; end if;
+  update public.tanks t set last_seen_at = now()
+   where t.code = c and (t.last_seen_at is null or t.last_seen_at < now() - interval '1 hour');
   select t.state, t.version, t.created_at into r from public.tanks t where t.code = c;
   if not found then return null; end if;
   return jsonb_build_object('state', r.state, 'version', r.version, 'created_at', r.created_at);
@@ -124,12 +127,14 @@ begin
     raise exception 'state too large' using errcode = '22023';
   end if;
   update public.tanks t
-     set state = p_state, version = t.version + 1, updated_at = now()
+     set state = p_state, version = t.version + 1, updated_at = now(), last_seen_at = now()
    where t.code = c and t.version = p_base_version
   returning t.version into new_version;
   if found then
     return jsonb_build_object('ok', true, 'conflict', false, 'version', new_version);
   end if;
+  update public.tanks t set last_seen_at = now()
+   where t.code = c and (t.last_seen_at is null or t.last_seen_at < now() - interval '1 hour');
   select t.state, t.version into r from public.tanks t where t.code = c;
   if not found then return jsonb_build_object('ok', false, 'error', 'not_found'); end if;
   return jsonb_build_object('ok', false, 'conflict', true, 'version', r.version, 'state', r.state);
@@ -179,13 +184,45 @@ begin
   if c is null then return null; end if;
   token := encode(extensions.gen_random_bytes(32), 'hex');
   update public.tanks t
-     set owner_token_hash = encode(extensions.digest(convert_to(token, 'UTF8'), 'sha256'), 'hex')
+     set owner_token_hash = encode(extensions.digest(convert_to(token, 'UTF8'), 'sha256'), 'hex'),
+         last_seen_at = now()
    where t.code = c and t.owner_token_hash is null
   returning t.code into claimed;
   if found then return token; end if;
+  update public.tanks t set last_seen_at = now()
+   where t.code = c and (t.last_seen_at is null or t.last_seen_at < now() - interval '1 hour');
   return null;
 end;
 $$;
+
+-- Daily cleanup of tanks that no phone has opened for 90 days.
+create extension if not exists pg_cron with schema pg_catalog;
+grant usage on schema cron to postgres;
+grant all privileges on all tables in schema cron to postgres;
+
+create or replace function public.fishy_cleanup_inactive()
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  removed integer;
+begin
+  delete from public.tanks t
+   where coalesce(t.last_seen_at, t.updated_at, t.created_at) < now() - interval '90 days';
+  get diagnostics removed = row_count;
+  return removed;
+end;
+$$;
+
+revoke all on function public.fishy_cleanup_inactive() from public, anon, authenticated;
+
+select cron.schedule(
+  'fishy-delete-inactive-tanks',
+  '17 3 * * *',
+  'select public.fishy_cleanup_inactive();'
+);
 
 revoke all on function public.fishy_normalize_code(text) from public, anon, authenticated;
 revoke all on function public.create_tank(jsonb) from public, authenticated;
