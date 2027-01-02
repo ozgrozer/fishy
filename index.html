@@ -3922,6 +3922,7 @@
   let audioCleanBursts = 0;
   let audioCleanClock = 0;
   let audioResumePending = false;
+  let audioGurgleClock = 2;
   const AUDIO_MAX_VOICES = 6;
 
   function renderSoundButton() {
@@ -3972,9 +3973,15 @@
     audioWaterFilter.Q.value = 0.5;
     audioWaterGain = ctx.createGain();
     audioWaterGain.gain.value = 0.22;
+    const ambience = ctx.createGain();
+    ambience.gain.setValueAtTime(0.5, ctx.currentTime);
+    ambience.connect(audioMaster);
     waterNoise.connect(audioWaterFilter);
     audioWaterFilter.connect(audioWaterGain);
-    audioWaterGain.connect(audioMaster);
+    audioWaterGain.connect(ambience);
+    audioWaterFilter.frequency.setValueAtTime(850, ctx.currentTime);
+    audioWaterGain.gain.setValueAtTime(0.22, ctx.currentTime);
+    audioEffects.gain.setValueAtTime(1, ctx.currentTime);
 
     const swell = ctx.createOscillator();
     swell.type = 'sine';
@@ -4009,7 +4016,8 @@
     pumpHigh.connect(highGain);
     highGain.connect(audioPumpFilter);
     audioPumpFilter.connect(pumpGain);
-    pumpGain.connect(audioMaster);
+    pumpGain.connect(ambience);
+    audioPumpFilter.frequency.setValueAtTime(260, ctx.currentTime);
 
     waterNoise.start(0);
     swell.start(0);
@@ -4119,9 +4127,6 @@
   }
 
   function audioMixParam(param, value, now) {
-    const current = param.value;
-    param.cancelScheduledValues(now);
-    param.setValueAtTime(current, now);
     param.setTargetAtTime(value, now, 0.8);
   }
 
@@ -4272,59 +4277,75 @@
   function soundBubble(b) {
     if (!audioReady()) return;
     const night = lightLevel() < 0.35;
+    if (audioGurgleClock <= 0 && audioCleanBursts === 0 && audioVoices.length < 5) {
+      if (soundGurgle(b.x)) {
+        audioGurgleClock = night ? rand(7, 11) : rand(3.2, 6.5);
+        return;
+      }
+    }
     if (!audioThrottleCheck('bubble', night ? 1100 : 240)) return;
     if (night && Math.random() < 0.55) {
       audioThrottle('bubble', 1100);
       return;
     }
-    if (audioVoices.length >= 4 && audioCleanBursts === 0) return;
+    if (audioVoices.length >= 5) return;
     audioThrottle('bubble', night ? 1100 : 240);
     const size = clamp((b.size - 0.55) / 0.3, 0, 1);
-    const base = 330 + (1 - size) * 180 + clamp(1 - b.y / Math.max(1, H), 0, 1) * 70;
-    audioVoice('sine', b.x, base, base * 1.65, 0.075 + size * 0.055, 0.075 + size * 0.025);
+    const murk = clamp((100 - water) / 100, 0, 1);
+    const base = (450 + (1 - size) * 180 + clamp(1 - b.y / Math.max(1, H), 0, 1) * 70) * (1 - 0.12 * murk);
+    audioVoice('sine', b.x, base, base * 1.6, 0.12 + size * 0.06, 0.205 + size * 0.02, { type: 'bubble', attack: 0.015 });
+  }
+
+  function soundGurgle(x) {
+    const murk = clamp((100 - water) / 100, 0, 1);
+    const base = rand(340, 420) * (1 - 0.12 * murk);
+    return audioVoice('triangle', x, base, base * 1.4, 0.39, 0.205, { type: 'gurgle', gurgle: true });
   }
 
   function audioThrottleCheck(name, interval) {
-    return !audioLast[name] || Date.now() - audioLast[name] >= interval;
+    return !audioLast[name] || Date.now() - audioLast[name] >= interval || Date.now() < audioLast[name];
   }
 
   function soundFood(x) {
     if (!audioReady() || !audioThrottle('food', 100)) return;
-    audioVoice('sine', x, 260 * rand(0.95, 1.05), 125, 0.17, 0.14);
+    const base = 620 * rand(0.95, 1.05);
+    audioVoice('sine', x, base, 290, 0.2, 0.22, { type: 'food', important: true, attack: 0.01 });
     if (audioVoices.length < AUDIO_MAX_VOICES) {
-      audioVoice('noise', x, 1100, 450, 0.11, 0.09);
+      audioVoice('noise', x, 1600, 650, 0.13, 0.19, { type: 'food', important: true });
     }
   }
 
   function soundEat(x) {
     if (!audioReady() || !audioThrottle('eat', 140)) return;
-    const base = rand(650, 850);
-    audioVoice('triangle', x, base, base * 0.72, 0.035, 0.045);
+    const base = rand(850, 1050);
+    audioVoice('triangle', x, base, base * 0.72, 0.09, 0.21, { type: 'eat', important: true, attack: 0.008 });
   }
 
   function soundClean() {
     if (!audioReady()) return;
-    audioVoice('noise', W / 2, 350, 900, 1.8, 0.27, { attack: 0.3, q: 0.6 });
-    audioVoice('noise', W * 0.25, 700, 300, 1.5, 0.18, { attack: 0.45, q: 1.1 });
+    audioVoice('noise', W / 2, 500, 1200, 1.8, 0.41, { type: 'clean', important: true, attack: 0.3, q: 0.6 });
+    audioVoice('noise', W * 0.25, 900, 400, 1.5, 0.24, { type: 'clean', important: true, attack: 0.45, q: 1.1 });
     audioCleanBursts = 6;
     audioCleanClock = 0.12;
   }
 
   function soundHeart(x) {
     if (!audioReady() || !audioThrottle('heart', 8000) || audioVoices.length > 3) return;
-    audioVoice('sine', x, 660, 660, 0.65, 0.018, { attack: 0.06 });
+    audioVoice('sine', x, 660, 660, 0.65, 0.018, { type: 'heart', attack: 0.06 });
   }
 
   function updateAudio(dt) {
     if (!audio || !soundEnabled || document.hidden) return;
+    cleanFinishedAudioVoices();
     updateAudioMix(dt);
+    audioGurgleClock -= dt;
     if (audioCleanBursts > 0) {
       audioCleanClock -= dt;
       if (audioCleanClock <= 0) {
         audioCleanClock = 0.2;
         audioCleanBursts--;
-        const base = rand(240, 480);
-        audioVoice('sine', W * rand(0.15, 0.85), base, base * rand(1.4, 1.8), 0.12, 0.085);
+        const base = rand(320, 520);
+        audioVoice('sine', W * rand(0.15, 0.85), base, base * rand(1.4, 1.8), 0.12, 0.13, { type: 'clean' });
       }
     }
   }
