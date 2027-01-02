@@ -361,6 +361,9 @@
       full: index === 0 ? 65 : 72,
       happy: index === 0 ? 75 : 78, eaten: 0,
       meals: [], lastFed: Date.now(), activityDay: '', activityGain: 0,
+      sex: index % 2 === 0 ? 'male' : 'female',
+      pregnantAt: 0, pregnantBy: -1, nextBreedAt: Date.now() + DAY_MS,
+      lastBirthAt: 0,
       x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0,
       dir: index % 2 === 0 ? 1 : -1, turn: 1,
       state: 'wander', timer: 2 + index * 1.5,
@@ -417,6 +420,7 @@
     let start = lastStats;
     lastStats = now;
     if (now <= start) return;
+    const breedingStart = start;
     // Beyond two weeks the tank and the fish have long settled into neglect.
     if (now - start > 14 * 24 * 3600000) {
       const simulatedEnd = start + 14 * 24 * 3600000;
@@ -424,9 +428,11 @@
       // Approximate the remaining period without counting any time twice.
       advanceWater(simulatedEnd, now);
       fish.forEach(function (f) { growFish(f, simulatedEnd, now); });
+      advanceBreeding(breedingStart, now);
       return;
     }
     advanceStatsRange(start, now, now - start <= 10000);
+    advanceBreeding(breedingStart, now);
   }
 
   function advanceStatsRange(start, now, shortStep) {
@@ -573,7 +579,7 @@
   }
 
   const PALETTE_NAMES = ['Orange', 'Pink', 'Yellow', 'Cyan', 'Lime', 'Purple', 'Red', 'White'];
-  const MAX_FISH = 8;
+  const MAX_FISH = 12;
   const DECOR_TYPES = [
     { id: 'castle', name: 'castle' },
     { id: 'rocks', name: 'rocks' },
@@ -589,6 +595,91 @@
     sign: { on: false, pos: 'left' }
   };
   let decorDraft = null;
+  let allowBabies = true;
+  let babyNoticeUntil = 0;
+
+  // Guppies (Poecilia reticulata) are livebearers. Females can store sperm and
+  // produce successive broods; gestation is commonly about 21-30 days, and
+  // litters can range from a few to dozens of fry. We use 28 days and cap
+  // litters at 2-4 so the small aquarium stays readable.
+  // Sources: Animal Diversity Web, "Poecilia reticulata"; PetMD guppy care.
+  const GESTATION_MS = 28 * DAY_MS;
+  const BREEDING_CHANCE = 0.18;
+
+  function adultBreeder(f) {
+    return stageIndex(f) >= 3 && f.happy >= 60 && f.full >= 35;
+  }
+
+  function breedingMale(female) {
+    const males = fish.filter(function (f) {
+      return f !== female && f.sex === 'male' && adultBreeder(f);
+    });
+    return males.length ? males[Math.floor(Math.random() * males.length)] : null;
+  }
+
+  function babyName() {
+    const used = fish.map(function (f) { return f.name; });
+    const available = NAME_POOL.filter(function (name) { return used.indexOf(name) === -1; });
+    if (available.length) return available[0];
+    let n = 1;
+    while (used.indexOf('Fry' + n) !== -1) n++;
+    return 'Fry' + n;
+  }
+
+  function giveBirth(mother, at) {
+    const room = Math.max(0, MAX_FISH - fish.length);
+    const count = Math.min(room, 2 + Math.floor(Math.random() * 3));
+    const father = fish.filter(function (f) { return f.id === mother.pregnantBy; })[0];
+    for (let i = 0; i < count; i++) {
+      const baby = makeFish(fish.length);
+      baby.name = babyName();
+      baby.sex = Math.random() < 0.5 ? 'male' : 'female';
+      baby.birthAt = at;
+      baby.growthDays = 0;
+      baby.sizeMm = GROWTH.birthMm;
+      baby.full = 65;
+      baby.happy = 75;
+      baby.lastFed = at;
+      baby.nextBreedAt = at + DAY_MS;
+      baby.color = father && Math.random() < 0.5 ? father.color : mother.color;
+      fish.push(baby);
+      if (W) placeFish(baby, fish.length - 1);
+    }
+    mother.pregnantAt = 0;
+    mother.pregnantBy = -1;
+    mother.lastBirthAt = at;
+    mother.nextBreedAt = at + 7 * DAY_MS;
+    if (count) babyNoticeUntil = Math.max(babyNoticeUntil, Date.now() + 8000);
+  }
+
+  function advanceBreeding(start, end) {
+    if (end <= start) return;
+    // Bound work even if the device clock jumps years ahead.
+    const earliest = Math.max(start, end - 120 * DAY_MS);
+    fish.slice().forEach(function (female) {
+      if (female.sex !== 'female') return;
+      if (female.pregnantAt && female.pregnantAt + GESTATION_MS <= end) {
+        giveBirth(female, female.pregnantAt + GESTATION_MS);
+      }
+      if (!female.nextBreedAt || female.nextBreedAt < earliest) {
+        female.nextBreedAt = earliest + DAY_MS;
+      }
+      let checks = 0;
+      while (female.nextBreedAt <= end && checks < 121) {
+        const at = female.nextBreedAt;
+        female.nextBreedAt += DAY_MS;
+        checks++;
+        if (!allowBabies || female.pregnantAt || fish.length >= MAX_FISH) continue;
+        if (at < female.lastBirthAt + 7 * DAY_MS || !adultBreeder(female) || water < 45) continue;
+        const male = breedingMale(female);
+        if (male && Math.random() < BREEDING_CHANCE) {
+          female.pregnantAt = at;
+          female.pregnantBy = male.id;
+          if (at + GESTATION_MS <= end) giveBirth(female, at + GESTATION_MS);
+        }
+      }
+    });
+  }
 
   function validColor(color, index) {
     return CONFIG.colors.fish.indexOf(color) !== -1 ? color : defaultColor(index);
@@ -620,6 +711,16 @@
       f.happy = validStat(saved.happy, f.happy);
       f.eaten = typeof saved.eaten === 'number' && isFinite(saved.eaten)
         ? Math.max(0, Math.floor(saved.eaten)) : 0;
+      f.sex = saved.sex === 'male' || saved.sex === 'female'
+        ? saved.sex : (i % 2 === 0 ? 'male' : 'female');
+      f.pregnantAt = typeof saved.pregnantAt === 'number' && isFinite(saved.pregnantAt)
+        && saved.pregnantAt > 0 && saved.pregnantAt <= Date.now() ? saved.pregnantAt : 0;
+      f.pregnantBy = typeof saved.pregnantBy === 'number' && isFinite(saved.pregnantBy)
+        ? saved.pregnantBy : -1;
+      f.nextBreedAt = typeof saved.nextBreedAt === 'number' && isFinite(saved.nextBreedAt)
+        && saved.nextBreedAt > 0 ? saved.nextBreedAt : Date.now() + DAY_MS;
+      f.lastBirthAt = typeof saved.lastBirthAt === 'number' && isFinite(saved.lastBirthAt)
+        ? saved.lastBirthAt : 0;
       if (Array.isArray(saved.meals)) {
         f.meals = saved.meals.filter(function (t) {
           return typeof t === 'number' && isFinite(t) && t > 0 && t <= Date.now() + 60000;
@@ -649,6 +750,9 @@
     if (typeof data.savedAt === 'number' && isFinite(data.savedAt)) {
       lastStats = Math.min(data.savedAt, Date.now());
     }
+    allowBabies = data.allowBabies !== false;
+    babyNoticeUntil = typeof data.babyNoticeUntil === 'number' && isFinite(data.babyNoticeUntil)
+      ? data.babyNoticeUntil : 0;
     if (data.decorations && typeof data.decorations === 'object') {
       DECOR_TYPES.forEach(function (item) {
         const saved = data.decorations[item.id];
@@ -746,6 +850,8 @@
       version: 2,
       savedAt: Date.now(),
       water: water,
+      allowBabies: allowBabies,
+      babyNoticeUntil: babyNoticeUntil,
       decorations: JSON.parse(JSON.stringify(decorations)),
       leftovers: foods.map(function (p) {
         return {
@@ -756,7 +862,9 @@
       }),
       fish: fish.map(function (f) {
         return { id: f.id, name: f.name, color: f.color, full: f.full, happy: f.happy, eaten: f.eaten, birthAt: f.birthAt, growthDays: f.growthDays, sizeMm: f.sizeMm,
-          meals: f.meals.slice(), lastFed: f.lastFed, activityDay: f.activityDay, activityGain: f.activityGain };
+          meals: f.meals.slice(), lastFed: f.lastFed, activityDay: f.activityDay, activityGain: f.activityGain,
+          sex: f.sex, pregnantAt: f.pregnantAt, pregnantBy: f.pregnantBy,
+          nextBreedAt: f.nextBreedAt, lastBirthAt: f.lastBirthAt };
       })
     };
     latestSnapshot = data;
